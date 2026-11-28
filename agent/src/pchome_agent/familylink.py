@@ -1,4 +1,5 @@
-"""Google Family Link, READ ONLY (0.22, phase 2): children, their devices and the state applied today.
+"""Google Family Link (0.23, phase 3): children, their devices, the state applied today, and the
+three writes pc-home needs: lock, unlock, extra time (bonus) and its cancellation.
 
 There is no public Google API. Like the Family Link web app, this client replays the web session of
 a parent Google account (a dedicated one), whose cookies are kept by a separate login service
@@ -6,14 +7,17 @@ a parent Google account (a dedicated one), whose cookies are kept by a separate 
 that service for the cookies (GET /api/cookies, header X-API-Key), keeps them in memory only, and
 signs each Google call with « Authorization: SAPISIDHASH <ts>_<sha1(ts SAPISID origin)> ».
 
-Endpoints, headers, the SAPISIDHASH scheme and the layout of appliedTimeLimits come from the
-documentation and code of noiwid/HAFamilyLink (MIT licence, https://github.com/noiwid/HAFamilyLink:
-GOOGLE_FAMILY_LINK_API_ANALYSIS.md, custom_components/familylink/client/api.py). This is a small
-client of our own written from that documentation, not a copy of the project.
+Endpoints, headers, the SAPISIDHASH scheme, the layout of appliedTimeLimits and the bodies of the
+writes come from the documentation and code of noiwid/HAFamilyLink (MIT licence,
+https://github.com/noiwid/HAFamilyLink: GOOGLE_FAMILY_LINK_API_ANALYSIS.md,
+custom_components/familylink/client/api.py). This is a small client of our own written from that
+documentation, not a copy of the project.
 
-Read only, on purpose: every Google call is a GET (no lock, unlock, bonus); the agent never writes
-to Family Link. The only other method is one POST to the LOGIN SERVICE on the LAN
-(/api/auth/start, which opens its own Chromium for the parent to sign in), never to Google.
+Reads are GETs. The only POSTs to Google are the paths of WRITE_PATHS (an explicit allow list,
+checked again by the transport): timeLimitOverrides:batchCreate (1 = lock, 4 = unlock, 10 = bonus)
+and timeLimitOverride/{id}?$httpMethod=DELETE (cancel a bonus). The runtime decides when to write
+(equipment rule, ENFORCE); this module never writes on its own. The other POST goes to the LOGIN
+SERVICE on the LAN (/api/auth/start, which opens its own Chromium for the parent to sign in).
 No HTTP redirect is ever followed (cookies and keys would go along with it). Cookies and the
 service key are never logged, journaled, saved or sent to the page.
 """
@@ -22,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 import urllib.error
@@ -55,6 +60,30 @@ UNLOCK_CODES = (3, 4)        # unlocked by a parent until the next scheduled cha
 BONUS_CODES = (6, 10)        # extra time (10: Android, seconds at [13][0][0]; 6: ChromeOS, ms at [10][0])
 # policy ids of bedtime and school time (HAFamilyLink analysis, § 2.3.2, prefixes of known constants)
 BEDTIME_POLICY, SCHOOL_POLICY = "487088e7", "579e5e01"
+# writes (timeLimitOverrides:batchCreate action codes, HAFamilyLink analysis)
+ACTION_LOCK, ACTION_UNLOCK, ACTION_BONUS = 1, 4, 10
+BONUS_MIN_S, BONUS_MAX_S = 60, 24 * 3600      # a bonus of 1 min to 24 h (HAFamilyLink: 1 to 1440 min)
+# The only Google paths a POST may reach (below GOOGLE_BASE), with the only query each one takes.
+_GID = r"[A-Za-z0-9_-]{1,128}"
+WRITE_PATHS = ((re.compile(rf"^/people/{_GID}/timeLimitOverrides:batchCreate$"), ""),
+               (re.compile(rf"^/people/{_GID}/timeLimitOverride/{_GID}$"), "$httpMethod=DELETE"))
+_GOOGLE = urllib.parse.urlsplit(GOOGLE_BASE)
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def is_google(url: str) -> bool:
+    return urllib.parse.urlsplit(url).hostname == _GOOGLE.hostname
+
+
+def google_write_allowed(url: str) -> bool:
+    """True only for a POST target of WRITE_PATHS: https, Google's host, the kidsmanagement base,
+    a whitelisted path and exactly its query (nothing else, no fragment, no user, no port)."""
+    u = urllib.parse.urlsplit(url)
+    if (u.scheme != "https" or u.netloc != _GOOGLE.netloc or u.fragment
+            or not u.path.startswith(_GOOGLE.path + "/")):
+        return False
+    path = u.path[len(_GOOGLE.path):]
+    return any(rx.match(path) and u.query == query for rx, query in WRITE_PATHS)
 
 
 class FamilyLinkError(Exception):
@@ -79,12 +108,21 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def http_get(url: str, headers: dict[str, str], timeout: float, method: str = "GET") -> tuple[int, bytes]:
-    """The only transport of this module, without redirects. GET everywhere; POST is used only
-    for /api/auth/start of the login service (FamilyLinkClient.start_auth), never for Google."""
+def http_get(url: str, headers: dict[str, str], timeout: float, method: str = "GET",
+             data: bytes | None = None) -> tuple[int, bytes]:
+    """The only transport of this module, without redirects. GET everywhere. POST only for
+    /api/auth/start of the login service (no body) and, at Google, for the paths of WRITE_PATHS
+    (google_write_allowed, checked here again): any other POST is refused before it leaves."""
     if method not in ("GET", "POST"):
         raise ValueError(method)
-    req = urllib.request.Request(url, headers=headers, method=method, data=b"" if method == "POST" else None)
+    if method == "GET" and data is not None:
+        raise ValueError("GET sans corps")
+    if method == "POST" and is_google(url) and not google_write_allowed(url):
+        raise ValueError("écriture Google hors liste blanche")
+    if method == "POST" and not is_google(url) and data:
+        raise ValueError("service de connexion : POST sans corps")
+    req = urllib.request.Request(url, headers=headers, method=method,
+                                 data=(data or b"") if method == "POST" else None)
     try:
         with _OPENER.open(req, timeout=timeout) as r:
             return r.status, r.read()
@@ -193,27 +231,83 @@ class FamilyLinkClient:
             raise SessionExpired("aucune session Google dans le service de connexion")
         return jar
 
-    # -- Google (read only) -----------------------------------------------------
-    def _get(self, jar: dict[str, str], path: str, params: list[tuple[str, str]] = (),
-             protobuf: bool = False) -> Any:
-        url = GOOGLE_BASE + path + ("?" + urllib.parse.urlencode(list(params)) if params else "")
-        headers = {
+    # -- Google -----------------------------------------------------------------
+    def _headers(self, jar: dict[str, str], protobuf: bool) -> dict[str, str]:
+        return {
             "Authorization": f"SAPISIDHASH {sapisidhash(jar['SAPISID'], int(self._clock()))}",
             "X-Goog-Api-Key": self._gkey, "X-Goog-AuthUser": "0", "Origin": ORIGIN,
             "Content-Type": "application/json+protobuf" if protobuf else "application/json",
             "Cookie": "; ".join(f"{k}={v}" for k, v in jar.items()), "User-Agent": USER_AGENT,
         }
-        status, body = self._fetch(url, headers, self._timeout)          # GET (default), no redirect
+
+    @staticmethod
+    def _check(status: int) -> None:
         if status == 401 or 300 <= status < 400:      # 3xx: sent to the Google sign-in page
             raise SessionExpired(f"session Google expirée (HTTP {status}), à refaire")
         if status in (403, 429):                      # refused, the session may be fine (HAFamilyLink: 401 only)
             raise GoogleRefused(f"Google : accès refusé (HTTP {status})")
         if status != 200:
             raise FamilyLinkError(f"Google : HTTP {status}")
+
+    def _get(self, jar: dict[str, str], path: str, params: list[tuple[str, str]] = (),
+             protobuf: bool = False) -> Any:
+        url = GOOGLE_BASE + path + ("?" + urllib.parse.urlencode(list(params)) if params else "")
+        status, body = self._fetch(url, self._headers(jar, protobuf), self._timeout)   # GET, no redirect
+        self._check(status)
         try:
             return json.loads(body)
         except ValueError:
             raise FamilyLinkError("Google : réponse illisible") from None
+
+    def _post(self, jar: dict[str, str], path: str, body: Any = None, query: str = "") -> bytes:
+        """POST to one of WRITE_PATHS only (checked here and by the transport), no redirect."""
+        url = GOOGLE_BASE + path + (f"?{query}" if query else "")
+        if not google_write_allowed(url):
+            raise ValueError("écriture Google hors liste blanche")
+        data = json.dumps(body).encode() if body is not None else b""
+        status, resp = self._fetch(url, self._headers(jar, True), self._timeout, method="POST", data=data)
+        self._check(status)
+        return resp
+
+    @staticmethod
+    def override_body(child_id: str, device_id: str, action: int, seconds: int | None = None) -> list:
+        """Body of timeLimitOverrides:batchCreate (application/json+protobuf, positional):
+        lock / unlock = [null, child, [[null, null, action, device]], [1]]; Android bonus (10) =
+        [null, child, [[null, null, 10, device, null x 9, [["<seconds>", 0]]]], [1]]."""
+        if action in (ACTION_LOCK, ACTION_UNLOCK):
+            item: list = [None, None, action, device_id]
+        elif action == ACTION_BONUS:
+            if isinstance(seconds, bool) or not isinstance(seconds, int) or not BONUS_MIN_S <= seconds <= BONUS_MAX_S:
+                raise ValueError("bonus Family Link : de 60 s à 24 h")
+            item = [None, None, ACTION_BONUS, device_id] + [None] * 9 + [[[str(seconds), 0]]]
+        else:
+            raise ValueError(f"action Family Link inconnue : {action}")
+        return [None, child_id, [item], [1]]
+
+    def override(self, jar: dict[str, str], child_id: str, device_id: str, action: int,
+                 seconds: int | None = None) -> str | None:
+        """Lock (1), unlock (4) or bonus (10, seconds) on one device; returns the id Google gives
+        the new override (needed to cancel a bonus), None when the answer does not show it."""
+        for v in (child_id, device_id):
+            if not isinstance(v, str) or not re.fullmatch(_GID, v):
+                raise ValueError("identifiant Family Link invalide")
+        body = self.override_body(child_id, device_id, action, seconds)
+        resp = self._post(jar, f"/people/{child_id}/timeLimitOverrides:batchCreate", body)
+        return find_override_id(resp, action, device_id)
+
+    def cancel_override(self, jar: dict[str, str], child_id: str, override_id: str) -> bool:
+        """Cancels an override (bonus): POST ...timeLimitOverride/{id}?$httpMethod=DELETE, no body.
+        False when Google no longer knows it (404: already over or cancelled)."""
+        for v in (child_id, override_id):
+            if not isinstance(v, str) or not re.fullmatch(_GID, v):
+                raise ValueError("identifiant Family Link invalide")
+        try:
+            self._post(jar, f"/people/{child_id}/timeLimitOverride/{override_id}", None, "$httpMethod=DELETE")
+        except FamilyLinkError as e:
+            if str(e) == "Google : HTTP 404":
+                return False
+            raise
+        return True
 
     def members(self, jar: dict[str, str]) -> Any:
         return self._get(jar, "/families/mine/members")
@@ -229,6 +323,27 @@ class FamilyLinkClient:
 
 
 # -- parsing (pure functions) ---------------------------------------------------
+def find_override_id(resp: bytes, action: int, device_id: str) -> str | None:
+    """Id of the override just created, from the batchCreate answer: the record
+    [id, createdMs, action, device, ...] (HAFamilyLink analysis), else the first UUID of the text."""
+    try:
+        data = json.loads(resp or b"null")
+    except ValueError:
+        data = None
+    stack = [data]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            if (len(x) > 3 and isinstance(x[0], str) and x[0] and x[2] == action and x[3] == device_id
+                    and re.fullmatch(_GID, x[0])):
+                return x[0]
+            stack.extend(x)
+        elif isinstance(x, dict):
+            stack.extend(x.values())
+    m = _UUID_RE.search((resp or b"").decode("utf-8", "replace"))
+    return m.group(0) if m else None
+
+
 def parse_members(data: Any) -> dict[str, Any]:
     """{"account": {"id", "email", "role"} of the signed-in parent, "children": [{"id", "name"}]}."""
     if not isinstance(data, dict) or not isinstance(data.get("members"), list):
@@ -397,7 +512,10 @@ def parse_applied(data: Any, now: datetime) -> dict[str, dict[str, Any]]:
             locked, why = True, "temps d'écran épuisé"
         else:
             locked, why = False, None
+        oid = ov[0] if ov and isinstance(ov[0], str) and ov[0] else None
+        by = ov[8] if ov and len(ov) > 8 and isinstance(ov[8], str) and ov[8] else None
         out[dev] = {"locked": locked, "reason": why, "override": code, "used_min": used,
+                    "override_id": oid, "override_by": by,       # who posted the override (parent id)
                     "remaining_min": remaining, "daily_limit_min": limit if limit_on else None,
                     "bonus_until": bonus_until if bonus_left else None,
                     "bedtime_active": win["bedtime"][0], "bedtime": win["bedtime"][1],
@@ -409,9 +527,10 @@ def parse_applied(data: Any, now: datetime) -> dict[str, dict[str, Any]]:
 class FamilyLinkManager:
     """Reads Family Link every POLL_S (and when the page asks, at most every ON_DEMAND_S), keeps
     the last reading in memory. A refused session (401) gives the state « expired »: Google is then
-    not called again until the login service holds another session (new sign-in) or the settings
-    change; only the local service is asked, at the normal pace. A refusal that may not end the
-    session (403, 429) waits 5, 15, then 60 min. Never writes to Google."""
+    not called again (neither read nor written) until the login service holds another session
+    (new sign-in) or the settings change; only the local service is asked, at the normal pace. A
+    refusal that may not end the session (403, 429) waits 5, 15, then 60 min. Writes (write,
+    cancel) are made only when the runtime asks (equipment rule, ENFORCE=on)."""
 
     def __init__(self, timezone: str = "Europe/Paris", fetch: Fetch = http_get,
                  clock: Callable[[], float] = time.time, start_thread: bool = True) -> None:
@@ -520,6 +639,49 @@ class FamilyLinkManager:
         except FamilyLinkError as e:
             out["error"] = str(e)
         return out
+
+    # -- writes (asked by the runtime only) --------------------------------------------
+    @property
+    def account_id(self) -> str | None:
+        """Google id of the signed-in parent account (to know which overrides pc-home posted)."""
+        with self._lock:
+            return (self.account or {}).get("id")
+
+    def _writer(self) -> tuple[FamilyLinkClient, int, dict[str, str]]:
+        with self._lock:
+            client, gen, state, dead = self._client, self._gen, self.state, self._dead_fp
+        if client is None:
+            raise FamilyLinkError(f"Family Link non configuré : {self._missing}")
+        if state == "expired":
+            raise SessionExpired("session Google expirée, à refaire")
+        jar = client.cookie_jar()
+        if dead and fingerprint(jar) == dead:
+            raise SessionExpired("session Google expirée, à refaire")
+        return client, gen, jar
+
+    def _session_over(self, gen: int, jar: dict[str, str], e: Exception) -> None:
+        with self._lock:                     # same as a refused reading: Google is not called again
+            if self._gen == gen:
+                self._dead_fp = fingerprint(jar)
+                self._set("expired", str(e))
+
+    def write(self, child_id: str, device_id: str, action: int, seconds: int | None = None) -> str | None:
+        """Lock (1), unlock (4) or bonus (10) one device; returns the new override id (or None)."""
+        client, gen, jar = self._writer()
+        try:
+            return client.override(jar, child_id, device_id, action, seconds)
+        except SessionExpired as e:
+            self._session_over(gen, jar, e)
+            raise
+
+    def cancel(self, child_id: str, override_id: str) -> bool:
+        """Cancels a bonus pc-home posted; False when Google no longer knows it."""
+        client, gen, jar = self._writer()
+        try:
+            return client.cancel_override(jar, child_id, override_id)
+        except SessionExpired as e:
+            self._session_over(gen, jar, e)
+            raise
 
     # -- readings ------------------------------------------------------------------
     def wanted(self) -> None:
@@ -644,10 +806,20 @@ class FamilyLinkManager:
                     "login_running": self._auth is not None and not self._auth_expired(),
                     "account": dict(self.account) if self.account else None,
                     "children": [{"id": c["id"], "name": c["name"],
-                                  "devices": [dict(d) for d in c.get("devices", [])]} for c in self.children]}
+                                  "devices": [{**d, "rules": self._rules(d["id"])} for d in c.get("devices", [])]}
+                                 for c in self.children]}
+
+    def _rules(self, device_id: str) -> dict[str, Any] | None:
+        """Under _lock: the Family Link rules still on today for a device (pc-home decides: daily
+        limit, bedtime and school time should be off in the Family Link app), None if not read."""
+        st = self.applied.get(device_id)
+        if st is None:
+            return None
+        return {"daily_limit_min": st.get("daily_limit_min"), "bedtime": st.get("bedtime"),
+                "school": st.get("school")}
 
     def device(self, child_id: str | None, device_id: str | None) -> dict[str, Any]:
-        """What the card shows for one Family Link device (read only)."""
+        """What the card shows for one Family Link device (state read; the runtime adds the wanted one)."""
         with self._lock:
             if self._client is None:
                 return {"configured": False, "healthy": False,
@@ -662,14 +834,14 @@ class FamilyLinkManager:
                    else "lecture Family Link…" if self.state == "never"
                    else "appareil Family Link introuvable" if st is None or st.get("child_id") != child_id
                    else "état Family Link périmé" if not fresh else None)
-            out = {"configured": True, "healthy": err is None, "error": err, "read_only": True,
+            out = {"configured": True, "healthy": err is None, "error": err, "read_only": False,
                    "read_ts": self.last_ok_ts, "child_name": child["name"] if child else None,
                    "device_name": dev["name"] if dev else None,
                    "read": None if st is None or not fresh else "blocked" if st["locked"] else "allowed"}
             if st is not None:
-                out.update({k: st[k] for k in ("locked", "reason", "used_min", "remaining_min", "daily_limit_min",
-                                               "bonus_until", "bedtime_active", "bedtime", "school_active",
-                                               "school")})
+                out.update({k: st.get(k) for k in ("locked", "reason", "used_min", "remaining_min", "daily_limit_min",
+                                                   "bonus_until", "bedtime_active", "bedtime", "school_active",
+                                                   "school", "override", "override_id", "override_by")})
                 bu = st.get("bonus_until")
                 if bu and st["reason"] == "temps bonus":
                     if now < bu:                         # count the bonus down between two readings

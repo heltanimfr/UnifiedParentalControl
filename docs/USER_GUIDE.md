@@ -29,7 +29,7 @@ All screenshots come from the demo instance (`docs/demo/demo_server.py`): device
 4. Mark your own laptop and the server as **protected** (never cut).
 5. Create your time profiles in **Réglages → Plannings** and assign them to devices.
 6. Declare what the children use (Switch, PS4, TV, phones) in **Réglages → Équipements**.
-7. Optional: connect Google Family Link in **Réglages → Family Link** to see each phone's Family Link state on its card (read only).
+7. Optional: connect Google Family Link in **Réglages → Family Link**: pc-home then locks, unlocks and gives bonus time to each phone it drives (see [Family Link](#family-link)).
 
 The badge at the top right sums up the agent state: **Plannings appliqués** (profiles applied), simulation, or stopped.
 
@@ -130,12 +130,12 @@ An **equipment** is what a child uses. It has:
 
 - a **name**;
 - one or more **network devices** (a console's Wi-Fi and dock; a phone's random MAC and MLO MAC; a streaming box on Wi-Fi and Ethernet): tick all of them, they always follow the same rule;
-- a **platform**: **Nintendo Switch**, **PlayStation 4**, **Family Link** (read only, for a child's Android phone), or **aucune** (none) for a TV or a phone. There is at most one Switch and one PS4 equipment;
+- a **platform**: **Nintendo Switch**, **PlayStation 4**, **Family Link** (for a child's Android phone), or **aucune** (none) for a TV or a phone. There is at most one Switch and one PS4 equipment;
 - a **profile**.
 
 **Nouvel équipement** adds one; **Enregistrer** saves, **Supprimer** deletes it (its devices go back to their own profile; a console is blocked first when the agent can reach it, otherwise it keeps its last state). A network device belongs to one equipment only. Every device of the PlayStation 4 equipment keeps Internet at all times: tick only the console there.
 
-With the **Family Link** platform, also pick the child and the device in **Enfant et appareil Family Link** (lists read from Google, see [Family Link](#family-link)), then tick the phone's network devices: Google does not give the phone's MAC address, so this match is manual. The card then shows the Family Link state; the phone's Wi-Fi still follows the profile and extra time as for any equipment.
+With the **Family Link** platform, also pick the child and the device in **Enfant et appareil Family Link** (lists read from Google, see [Family Link](#family-link)), then tick the phone's network devices: Google does not give the phone's MAC address, so this match is manual. The card then shows the Family Link state wanted by pc-home and the state read at Google; the phone's Wi-Fi follows the profile and extra time as for any equipment.
 
 To go back to version 0.20.1, see the README (what was changed in 0.21 is lost). Protected devices and devices already in another equipment are not offered.
 
@@ -160,7 +160,21 @@ The child must play **signed in to PSN and online**: offline or local profiles c
 
 ### Family Link
 
-Read only (0.22): the agent shows each phone's **Family Link** state on its card — locked or unlocked (and why: bedtime, school time, screen time used up, a parent's lock, bonus time), screen time left and used today, bedtime running. It **never changes anything at Google**: lock, unlock and bonus stay in the Family Link app. The **+N** of a phone still opens its Wi-Fi only.
+Since 0.23 **pc-home drives Family Link** for each phone equipment, with the same rule as the consoles:
+
+| Equipment | Family Link |
+|---|---|
+| Extra time running (**+N**) | **bonus** up to the end time (a new **+N** rewrites it) |
+| **Revenir au planning** or end of the extra time | pc-home's bonus cancelled, then the schedule's state |
+| Schedule open | **unlocked** |
+| Schedule closed | **locked** |
+
+- **pc-home decides**: in the Family Link app, **turn off the daily limit, bedtime and school time** of every phone pc-home drives, otherwise Family Link locks the phone again by itself. **Réglages → Family Link** recalls it and warns, under **pc-home décide**, when the last reading still shows one of them.
+- pc-home writes only when the wanted state changes, reads the phone back after each write (a write Google does not apply is retried after 5, 15, then 60 minutes), and restores the lock at most every 15 minutes if the phone was unlocked elsewhere.
+- A bonus given in the Family Link app is **left alone** (shown on the card, noted once in the journal): pc-home writes nothing to that phone until it is over.
+- The extra time goes on after midnight; if Google drops the bonus at the change of day, pc-home gives it again once for the time left.
+- **Réglages → Box → Application des plannings**: **Arrêtée** = nothing written to Google, **Simulation** = the journal says what would be written, **Active** = written.
+- The card shows **Family Link voulu** (locked, unlocked, bonus until HH:MM) and **Family Link lu** (the state read at Google, with its reason), screen time left and used, and any error.
 
 There is no public Google API: the agent uses the web session of a **dedicated parent Google account** (create one and add it as a second parent in Family Link; never use your main account). The sign-in happens in a separate **login service** (the `familylink-auth` container of the HAFamilyLink project, run as its own stack on the server), which keeps the session; the agent reads it from there.
 
@@ -169,7 +183,7 @@ There is no public Google API: the agent uses the web session of a **dedicated p
 3. **Se connecter à Google**: the agent asks the login service to open the Google sign-in (the service key stays on the server) and the page opens the service's screen (noVNC, asks the service's VNC password) in a new tab. Sign in there with the dedicated account (no Google password is typed in this page). The settings page follows the sign-in by itself; then **Session Google** turns **connectée** and lists the children and their devices.
 4. Create the phone equipment with the **Family Link** platform (see [Equipment](#équipements-equipment)).
 
-The state is read every 5 minutes, and at most every 2 minutes while the page is open. When Google ends the session (HTTP 401), the state shows **expirée** and the cards say so: the agent stops calling Google until you sign in again with **Se connecter à Google**. If Google refuses a reading without ending the session (HTTP 403 or 429), the agent tries again after 5, 15, then 60 minutes. If the signed-in Google account is not the expected parent email, the page warns.
+The state is read every 5 minutes, and at most every 2 minutes while the page is open. When Google ends the session (HTTP 401, on a reading or a write), the state shows **expirée** and the cards say so: the agent stops calling Google (no reading, no write) until you sign in again with **Se connecter à Google**; the phone keeps its last Family Link state and its Wi-Fi still follows the schedule. If Google refuses a reading or a write without ending the session (HTTP 403 or 429), the agent tries again after 5, 15, then 60 minutes. If the signed-in Google account is not the expected parent email, the page warns.
 
 ### Journal
 
@@ -187,7 +201,7 @@ For each device, in this order:
 
 The platform (Nintendo, Sony) gets the same allowed / blocked state, written only when it changes; a block undone elsewhere is written again (at most every 15 minutes).
 
-Platform writes follow the mode of **Réglages → Box → Application des plannings**: **Arrêtée** writes nothing to Nintendo or Sony, **Simulation** only logs what it would write, **Active** writes. The PlayStation state is read from Sony every 15 minutes (more often only when a timer is about to end or the page is open).
+Platform writes follow the mode of **Réglages → Box → Application des plannings**: **Arrêtée** writes nothing to Nintendo, Sony or Google (Family Link), **Simulation** only logs what it would write, **Active** writes. The PlayStation state is read from Sony every 15 minutes (more often only when a timer is about to end or the page is open).
 
 Good to know about the Switch: after each change sent to Nintendo, its Internet stays open until the console has fetched it, for up to 10 minutes if it is off; during that wait no other change is sent, so **Revenir au planning** right after a **+N** reaches the console only once the first change has been received (or after 10 minutes).
 
@@ -201,5 +215,7 @@ Good to know about the Switch: after each change sent to Nintendo, its Internet 
 | Red error under a console | Nintendo or PSN unreachable or session expired: nothing is sent to the console until it is back; the Wi-Fi still follows the profile. Reconnect the account in **Réglages → Switch** or **PS4** if asked. |
 | PlayStation shows **PSN à reconnecter** | Paste a new `npsso` in **Réglages → PS4**. |
 | Phone card shows **session Google expirée** | **Réglages → Family Link → Se connecter à Google**, sign in with the dedicated parent account, then **Actualiser**. |
+| Phone locks by itself inside its schedule | Daily limit, bedtime or school time still on in the Family Link app: turn them off (warning in **Réglages → Family Link**). |
+| Phone card shows **bonus posé dans l'appli Family Link** | A bonus was given in the Family Link app: pc-home leaves it until its end, then applies its own state. |
 | Phone card shows **appareil Family Link introuvable** | The device was removed from Family Link or another one was chosen: pick it again in the phone's equipment. |
 | Extra time given but an app still offline | Restart the app; some apps reconnect slowly. |

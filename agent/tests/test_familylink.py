@@ -1,4 +1,4 @@
-"""Family Link, read only (0.22): client (simulated Google answers), parsing of the state applied
+"""Family Link, reading (0.22; writes since 0.23, see test_familylink_write.py): client (simulated Google answers), parsing of the state applied
 today, expired session without a loop of calls, settings (the key never goes back to the page),
 the Family Link equipment and the schema migration. All names and ids are made up."""
 from __future__ import annotations
@@ -273,7 +273,7 @@ def test_manager_reads_children_devices_and_state():
     assert [(c["id"], [d["id"] for d in c["devices"]]) for c in st["children"]] == [(KID, [DEV, DEV2])]
     v = m.device(KID, DEV)
     assert v["healthy"] and v["read"] == "allowed" and v["remaining_min"] == 20 and v["used_min"] == 82
-    assert v["child_name"] == "Kid A" and v["device_name"] == "Phone A" and v["read_only"]
+    assert v["child_name"] == "Kid A" and v["device_name"] == "Phone A" and not v["read_only"]   # written since 0.23
     assert m.device(KID, DEV2)["error"] == "appareil Family Link introuvable"   # no state read for it
     assert m.device("other", DEV)["error"] == "appareil Family Link introuvable"
     n = len(http.google_calls())
@@ -503,10 +503,12 @@ def test_familylink_equipment(env):
     assert (eq["fl_child_id"], eq["fl_device_id"], eq["platform"]) == (KID, DEV, "familylink")
     assert st["familylink"] == {"child_id": KID, "device_id": DEV}
     pv = st["platform_view"]
-    assert pv["read"] == "allowed" and pv["remaining_min"] == 20 and pv["read_only"]
+    assert pv["read"] == "allowed" and pv["remaining_min"] == 20 and not pv["read_only"]
+    assert pv["bonus_external"] and pv["wanted"] == {"state": "locked", "until": None}   # bonus of another parent
     with pytest.raises(ValueError):                                  # one equipment per Family Link device
         r.save_equipment(0, {**base, "name": "Other", "macs": [], "fl_child_id": KID, "fl_device_id": DEV})
     # the Wi-Fi follows the planning and the extra time as for any equipment; nothing written to Google
+    # here: the phone runs a bonus posted by another parent (left alone, 0.23)
     assert r.equipment_rule(PHONE_MAC)[0] is False                   # 17:45, planning 18:00-20:00
     r.equipment_add(st["id"], 30)
     assert r.equipment_rule(PHONE_MAC)[0] is True

@@ -373,12 +373,15 @@ const TR_EXACT=new Map(Object.entries({
 "Lecture désactivée : clé Google de l'appli web Family Link absente (FAMILYLINK_GOOGLE_API_KEY dans le .env de la stack, voir le README).":"Reading disabled: Google key of the Family Link web app missing (FAMILYLINK_GOOGLE_API_KEY in the stack's .env, see the README).",
 "Ouverture de la connexion Google…":"Opening the Google sign-in…",
 "Family Link : connexion Google refusée tant que la page est ouverte sans mot de passe (AUTH_PASSWORD ou APP_TOKEN)":"Family Link: Google sign-in refused while the page is open without a password (AUTH_PASSWORD or APP_TOKEN)","Connexion Google ouverte (noVNC) dans un nouvel onglet":"Google sign-in opened (noVNC) in a new tab",
-"La clé n'est jamais réaffichée. Family Link est en":"The key is never shown again. Family Link is","lecture seule":"read only",
-": l'agent lit l'état des téléphones (verrouillé, temps d'écran, coucher) toutes les 5 minutes, et à la demande quand la page est ouverte, et l'affiche sur leur carte, sans rien changer chez Google. Le Wi-Fi d'un téléphone suit toujours son planning et le temps additionnel.":": the agent reads the phones' state (locked, screen time, bedtime) every 5 minutes, and on demand while the page is open, and shows it on their card, without changing anything at Google. A phone's Wi-Fi still follows its schedule and extra time.",
+"La clé n'est jamais réaffichée. L'agent lit l'état des téléphones (verrouillé, temps d'écran, coucher) toutes les 5 minutes, et à la demande quand la page est ouverte.":"The key is never shown again. The agent reads the phones' state (locked, screen time, bedtime) every 5 minutes, and on demand while the page is open.",
+"pc-home décide":"pc-home decides","Dans l'appli Family Link,":"In the Family Link app,","désactivez la limite quotidienne, l'heure du coucher et le temps scolaire":"turn off the daily limit, bedtime and school time",
+"de chaque téléphone piloté par pc-home : sinon Family Link reverrouille le téléphone de lui-même, même dans le planning.":"of every phone driven by pc-home: otherwise Family Link locks the phone again by itself, even inside the schedule.",
+"Encore actif dans Family Link (dernière lecture) :":"Still on in Family Link (last reading):",
+"Hors planning, pc-home verrouille le téléphone ; dans le planning, il le déverrouille ; pendant le temps additionnel, il donne un bonus Family Link jusqu'à l'heure de fin et l'annule quand on revient au planning. Il n'écrit qu'aux changements d'état, relit l'état après chaque écriture et rétablit le verrouillage au plus toutes les 15 minutes si le téléphone a été déverrouillé ailleurs. Un bonus donné dans l'appli Family Link est laissé tel quel et signalé dans le journal. Rien n'est écrit chez Google quand l'application des plannings est arrêtée ; en simulation, le journal indique ce qui serait écrit.":"Outside the schedule, pc-home locks the phone; inside it, it unlocks it; during extra time, it gives a Family Link bonus up to the end time and cancels it when going back to the schedule. It writes only when the state changes, reads the state back after each write and restores the lock at most every 15 minutes if the phone was unlocked elsewhere. A bonus given in the Family Link app is left as is and reported in the log. Nothing is written to Google while schedule enforcement is stopped; in simulation, the log says what would be written.",
 "Le module Family Link n'est pas installé dans cette version de l'agent.":"The Family Link module is not installed in this version of the agent.",
 "Enfant et appareil Family Link":"Family Link child and device","— choisir —":"— choose —","(choix enregistré, non relu chez Google)":"(saved choice, not read again from Google)",
-"Family Link en lecture seule : la carte affiche l'état du téléphone (verrouillé, temps restant, coucher) ; rien n'est écrit chez Google. Cochez ci-dessus la ou les fiches réseau de ce même téléphone : Google ne donne pas son adresse MAC, la correspondance est manuelle.":"Family Link read only: the card shows the phone's state (locked, time left, bedtime); nothing is written to Google. Tick above the network device(s) of this same phone: Google does not give its MAC address, the match is manual.",
-"Family Link en lecture seule : l'agent affiche l'état du téléphone sans rien changer chez Google ; le Wi-Fi suit le planning et le temps additionnel":"Family Link read only: the agent shows the phone's state without changing anything at Google; the Wi-Fi follows the schedule and extra time",
+"Family Link piloté par pc-home : hors planning le téléphone est verrouillé, dans le planning il est déverrouillé, et le temps additionnel devient un bonus Family Link jusqu'à son heure de fin. Cochez ci-dessus la ou les fiches réseau de ce même téléphone : Google ne donne pas son adresse MAC, la correspondance est manuelle.":"Family Link driven by pc-home: outside the schedule the phone is locked, inside it is unlocked, and extra time becomes a Family Link bonus up to its end time. Tick above the network device(s) of this same phone: Google does not give its MAC address, the match is manual.",
+"Family Link : pc-home verrouille le téléphone hors planning, le déverrouille dans le planning et donne un bonus Family Link pendant le temps additionnel ; le Wi-Fi suit la même règle":"Family Link: pc-home locks the phone outside the schedule, unlocks it inside and gives a Family Link bonus during extra time; the Wi-Fi follows the same rule",
 "Lecture de Family Link…":"Reading Family Link…","Family Link relu":"Family Link read again","Réglages Family Link enregistrés":"Family Link settings saved","Clé effacée":"Key cleared",
 "Page de connexion ouverte dans un nouvel onglet":"Login page opened in a new tab","Family Link":"Family Link",
 "module Family Link absent de cette image":"Family Link module missing from this image",
@@ -391,7 +394,13 @@ const TR_EXACT=new Map(Object.entries({
 }));
 for(const [k,v] of [...TR_EXACT])if(/emps ajouté/.test(k))TR_EXACT.set(k.replace(/emps ajouté/g,"emps additionnel"),v);   // « Temps additionnel » (0.21)
 const TR_RULES=[
- // Family Link (0.22, lecture seule)
+ // Family Link (0.22 lecture, 0.23 écriture)
+ [/Family Link voulu : /g,"Family Link wanted: "],[/Family Link lu : /g,"Family Link read: "],[/(wanted|read): déverrouillé/g,"$1: unlocked"],[/(wanted|read): verrouillé/g,"$1: locked"],
+ [/bonus posé dans l'appli Family Link, laissé tel quel/g,"bonus given in the Family Link app, left as is"],[/écriture Family Link en simulation/g,"Family Link writes in simulation"],[/écriture Family Link arrêtée/g,"Family Link writes stopped"],
+ [/ : bonus Family Link posé hors pc-home jusqu'à (\d\d:\d\d), laissé tel quel/," : Family Link bonus given outside pc-home until $1, left as is"],[/\(reposé après minuit\)/,"(written again after midnight)"],
+ [/ \(relecture impossible\)/g," (could not be read back)"],[/non confirmée par la relecture, état lu : /g,"not confirmed by the reading, state read: "],
+ [/limite quotidienne activée \((\d+) min\)/g,"daily limit on ($1 min)"],[/heure du coucher activée \(([^)]*)\)/g,"bedtime on ($1)"],[/temps scolaire activé \(([^)]*)\)/g,"school time on ($1)"],
+ [/Family Link : (?:verrouillé|déverrouillé)$/,m=>m.replace("Family Link : ","Family Link: ").replace("déverrouillé","unlocked").replace("verrouillé","locked")],
  [/session Google expirée(?: \(HTTP (\d+)\))?, à refaire/g,(m,a)=>"Google session expired"+(a?" (HTTP "+a+")":"")+", sign in again"],[/Réglages → Family Link → Se connecter à Google/g,"Settings → Family Link → Sign in to Google"],[/Réglages → Family Link/g,"Settings → Family Link"],
  [/Family Link non configuré/g,"Family Link not set up"],[/lecture Family Link…/g,"reading Family Link…"],[/appareil Family Link introuvable/g,"Family Link device not found"],[/état Family Link périmé/g,"Family Link state outdated"],
  [/aucune session Google dans le service de connexion/g,"no Google session in the login service"],[/clé d'API refusée par le service de connexion/g,"API key refused by the login service"],[/service de connexion : /g,"login service: "],
@@ -406,7 +415,7 @@ const TR_RULES=[
  [/choisir l'enfant et l'appareil \((?:Réglages|Settings) → Family Link d'abord\)/g,"choose the child and the device (Settings → Family Link first)"],
  [/enfant ou appareil inconnu chez Google/g,"child or device unknown at Google"],[/cet appareil est déjà dans un autre équipement/g,"this device is already in another equipment"],
  [/adresse du service et clé d'API à renseigner d'abord/g,"fill in the service address and API key first"],[/module Family Link absent de cette image/g,"Family Link module missing from this image"],
- [/temps bonus terminé, relecture…/g,"bonus time over, reading again…"],[/accès refusé \(HTTP (\d+)\), nouvel essai dans (\d+) min/g,"access refused (HTTP $1), retry in $2 min"],
+ [/temps bonus terminé, relecture…/g,"bonus time over, reading again…"],[/accès refusé \(HTTP (\d+)\), nouvel essai dans (\d+) min/g,"access refused (HTTP $1), retry in $2 min"],[/accès refusé \(HTTP (\d+)\)/g,"access refused (HTTP $1)"],[/state read: déverrouillé/g,"state read: unlocked"],[/state read: verrouillé/g,"state read: locked"],[/state read: bonus jusqu'à/g,"state read: bonus until"],
  [/redirection refusée/g,"redirect refused"],[/connexion Google refusée tant que la page est ouverte sans mot de passe/g,"Google sign-in refused while the page is open without a password"],[/nouvelle adresse du service, ressaisir la clé d'API/g,"new service address, enter the API key again"],
  [/Family Link non configuré : /g,"Family Link not set up: "],[/adresse du service et clé d'API à renseigner/g,"service address and API key to fill in"],
  [/clé Google de l'appli web Family Link absente \(FAMILYLINK_GOOGLE_API_KEY dans le \.env de la stack\) : lecture désactivée/g,"Google key of the Family Link web app missing (FAMILYLINK_GOOGLE_API_KEY in the stack's .env): reading disabled"],
@@ -437,7 +446,7 @@ const TR_RULES=[
  [/ : écriture (.+) refusée \((.+)\), nouvel essai dans (\d+) min/," : $1 write refused ($2), retry in $3 min"],[/\(état lu : (\w+)\)/,"(state read: $1)"],[/^écriture refusée : /,"write refused: "],
  [/migration 0\.21 : (\d+) équipement\(s\) créé\(s\)/,"migration 0.21: $1 equipment created"],[/console Nintendo choisie/,"Nintendo console chosen"],
  [/^(Autorisé|Coupé) : /,(m,a)=>({"Autorisé":"Allowed","Coupé":"Cut"})[a]+": "],[/ · limite 0/," · limit 0"],[/\bjeu (autorisé|bloqué)\b/,(m,a)=>"play "+({"autorisé":"allowed","bloqué":"blocked"})[a]],
- [/^Un $/,"An "],[/^regroupe une ou plusieurs fiches réseau, une plateforme \(Nintendo Switch, PlayStation 4, Family Link en lecture seule pour un téléphone, ou aucune\) et un planning\.$/,"groups one or more network devices, a platform (Nintendo Switch, PlayStation 4, Family Link read only for a phone, or none) and a schedule."],
+ [/^Un $/,"An "],[/^regroupe une ou plusieurs fiches réseau, une plateforme \(Nintendo Switch, PlayStation 4, Family Link pour un téléphone, ou aucune\) et un planning\.$/,"groups one or more network devices, a platform (Nintendo Switch, PlayStation 4, Family Link for a phone, or none) and a schedule."],
  [/^Autorisé = temps (?:ajouté|additionnel) en cours ou planning ouvert$/,"Allowed = extra time running or schedule open"],[/^, appliqué à toutes ses fiches \(box\) et à sa plateforme\.$/,", applied to all its devices (box) and to its platform."],
  [/^ouvre jusqu'à une heure donnée \(même après minuit\), puis le planning reprend la main\.$/,"opens until a given time (even after midnight), then the schedule takes over again."],
  [/^La console est pilotée par son $/,"The console is driven by its "],[/^La PS4 est pilotée par son $/,"The PS4 is driven by its "],[/^équipement$/,"equipment"],
@@ -683,12 +692,16 @@ function profileCtl(x){
    « +N » en temps d'horloge (s'ajoute au temps en cours, continue après minuit), puis retour au planning. */
 const tvTime=ts=>new Date(ts*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
 const eqOf=x=>EQ.find(e=>e.id===x.equipment);
+/* Family Link (0.23) : état voulu par pc-home (verrouillé, déverrouillé, bonus jusqu'à HH:MM) et état lu chez Google */
 function flInfo(e){
-  const v=e.platform_view||{},f=[];
-  if(v.error)return {txt:[`Family Link : ${v.error}`],err:v.error};
-  if(v.locked==null)return {txt:[`Family Link : ${v.reason||"lecture Family Link…"}`],err:null};
-  f.push(`Family Link : ${v.locked?"verrouillé":"déverrouillé"}${v.reason?` (${v.reason})`:""}`);
-  if(v.bonus_until)f.push(`bonus jusqu'à ${tvTime(v.bonus_until)}`);
+  const v=e.platform_view||{},f=[],w=v.wanted||{};
+  const want=w.state==="bonus"&&w.until?`bonus jusqu'à ${tvTime(w.until)}`:w.state==="unlocked"?"déverrouillé":w.state==="locked"?"verrouillé":"";
+  if(want)f.push(`Family Link voulu : ${want}`);
+  if(v.error)return {txt:[...f,`Family Link : ${v.error}`],err:v.error};
+  if(v.locked==null)return {txt:[...f,`Family Link : ${v.reason||"lecture Family Link…"}`],err:null};
+  f.push(`Family Link lu : ${v.bonus_until?`bonus jusqu'à ${tvTime(v.bonus_until)}`:v.locked?"verrouillé":"déverrouillé"}${v.reason&&!v.bonus_until?` (${v.reason})`:""}`);
+  if(v.bonus_external)f.push("bonus posé dans l'appli Family Link, laissé tel quel");
+  if(v.write_mode&&v.write_mode!=="on")f.push(v.write_mode==="dry"?"écriture Family Link en simulation":"écriture Family Link arrêtée");
   if(v.remaining_min!=null)f.push(`reste ${dur(v.remaining_min)} aujourd'hui`);else f.push("sans limite du jour");
   if(v.used_min!=null)f.push(`écran ${dur(v.used_min)} aujourd'hui`);
   if(v.bedtime_active&&v.reason!=="heure du coucher")f.push(`coucher actif (${v.bedtime})`);
@@ -711,7 +724,7 @@ function eqInfo(e){
   }
   if(e.wifi_always_open)info.push("Wi-Fi toujours ouvert");
   if(!info.length)info.push(e.timer_until?`temps additionnel, puis planning ${e.profile_name}`:`suit le planning ${e.profile_name}`);
-  const title=err||(e.platform==="familylink"?"Family Link en lecture seule : l'agent affiche l'état du téléphone sans rien changer chez Google ; le Wi-Fi suit le planning et le temps additionnel":e.platform==="ps4"?"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":
+  const title=err||(e.platform==="familylink"?"Family Link : pc-home verrouille le téléphone hors planning, le déverrouille dans le planning et donne un bonus Family Link pendant le temps additionnel ; le Wi-Fi suit la même règle":e.platform==="ps4"?"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":
     e.platform==="nintendo"?"Contrôle parental Nintendo : sans limite quand l'équipement est autorisé, limite 0 sinon":"Temps additionnel : autorisé quel que soit le planning, puis retour automatique au planning");
   return `<span class="cinfo${err?" mismatch":""}" title="${esc(title)}">${esc(info.join(" · "))}</span>`;
 }
@@ -937,7 +950,7 @@ function viewPs4Settings(){
     </div>`;
   main.innerHTML=connCard+macCard;
 }
-/* Family Link (0.22) : lecture seule. La connexion Google se fait dans le service de connexion (NAS) :
+/* Family Link (0.22 lecture, 0.23 écriture : verrouiller, déverrouiller, bonus). La connexion Google se fait dans le service de connexion (NAS) :
    l'agent la lance côté serveur (POST /api/auth/start avec la clé, qui reste sur le serveur) et la page
    n'ouvre que l'écran noVNC du service ; elle ne reçoit jamais la clé. */
 /* Suivi de la connexion Google lancée par l'agent (le service est interrogé côté serveur, sans clé ici) */
@@ -968,6 +981,14 @@ function viewFamilyLinkSettings(){
   const S={unconfigured:"non configurée",never:"jamais lue",ok:"connectée",expired:"expirée",error:"en échec"};
   const cls=st.state==="ok"?"ok-txt":(st.state==="expired"||st.state==="error")?"bad-txt":"";
   const detail=st.state==="ok"?`, dernier relevé ${ago(st.last_ok_ts)}`:st.error?` : ${esc(st.error)}`:"";
+  // pc-home décide : limite quotidienne, coucher et temps scolaire doivent être désactivés dans l'appli Family Link
+  const piloted=new Set((SET.equipment||[]).filter(e=>e.platform==="familylink"&&e.familylink).map(e=>e.familylink.device_id));
+  const still=(st.children||[]).flatMap(c=>c.devices.filter(d=>piloted.has(d.id)&&d.rules&&(d.rules.daily_limit_min!=null||d.rules.bedtime||d.rules.school)).map(d=>{
+    const r=d.rules,x=[];
+    if(r.daily_limit_min!=null)x.push(`limite quotidienne activée (${r.daily_limit_min} min)`);
+    if(r.bedtime)x.push(`heure du coucher activée (${r.bedtime})`);
+    if(r.school)x.push(`temps scolaire activé (${r.school})`);
+    return `<li><b data-notr>${esc(c.name)} — ${esc(d.name)}</b><span> : ${esc(x.join(" · "))}</span></li>`}));
   const kids=(st.children||[]).map(c=>`<li><b data-notr>${esc(c.name)}</b> : ${c.devices.length?c.devices.map(d=>`<span data-notr>${esc(d.name)}${d.model?" ("+esc(d.model)+")":""}</span>`).join(", "):"aucun appareil"}</li>`).join("");
   main.innerHTML=`<div class="card set">
       <h3>Session Google</h3>
@@ -982,6 +1003,12 @@ function viewFamilyLinkSettings(){
       ${kids?`<p>Enfants et appareils lus chez Google :</p><ul>${kids}</ul>`:""}
     </div>
     <div class="card set">
+      <h3>pc-home décide</h3>
+      <div class="notice warn">${ICON.info}<div>Dans l'appli Family Link, <b>désactivez la limite quotidienne, l'heure du coucher et le temps scolaire</b> de chaque téléphone piloté par pc-home : sinon Family Link reverrouille le téléphone de lui-même, même dans le planning.</div></div>
+      ${still.length?`<div class="notice bad">${ICON.alert}<div>Encore actif dans Family Link (dernière lecture) :<ul>${still.join("")}</ul></div></div>`:""}
+      <p>Hors planning, pc-home verrouille le téléphone ; dans le planning, il le déverrouille ; pendant le temps additionnel, il donne un bonus Family Link jusqu'à l'heure de fin et l'annule quand on revient au planning. Il n'écrit qu'aux changements d'état, relit l'état après chaque écriture et rétablit le verrouillage au plus toutes les 15 minutes si le téléphone a été déverrouillé ailleurs. Un bonus donné dans l'appli Family Link est laissé tel quel et signalé dans le journal. Rien n'est écrit chez Google quand l'application des plannings est arrêtée ; en simulation, le journal indique ce qui serait écrit.</p>
+    </div>
+    <div class="card set">
       <h3>Service de connexion ${srcTag(f.url_source)}</h3>
       <div class="row">
         <div class="field"><label for="s-flurl">Adresse du service</label><input type="url" id="s-flurl" value="${esc(f.url||"")}" placeholder="http://<nas>:8099"></div>
@@ -989,7 +1016,7 @@ function viewFamilyLinkSettings(){
         <div class="field"><label for="s-flmail">Email du compte parent (affichage)</label><input type="email" id="s-flmail" value="${esc(f.email||"")}" placeholder="parent@example.com"></div>
       </div>
       <div class="row"><button class="btn primary" data-act="s-flsave">Enregistrer</button>${f.api_key_set?`<button class="btn danger" data-act="s-flforget">Effacer la clé</button>`:""}</div>
-      <p>La clé n'est jamais réaffichée. Family Link est en <b>lecture seule</b> : l'agent lit l'état des téléphones (verrouillé, temps d'écran, coucher) toutes les 5 minutes, et à la demande quand la page est ouverte, et l'affiche sur leur carte, sans rien changer chez Google. Le Wi-Fi d'un téléphone suit toujours son planning et le temps additionnel.</p>
+      <p>La clé n'est jamais réaffichée. L'agent lit l'état des téléphones (verrouillé, temps d'écran, coucher) toutes les 5 minutes, et à la demande quand la page est ouverte.</p>
     </div>`;
 }
 function viewEquipmentSettings(){
@@ -1009,7 +1036,7 @@ function viewEquipmentSettings(){
     if(fc.device_id&&!fls.some(c=>c.id===fc.child_id&&c.devices.some(d=>d.id===fc.device_id)))
       flo.push(`<option value="${esc(fc.child_id+"|"+fc.device_id)}" selected>(choix enregistré, non relu chez Google)</option>`);
     const flBlock=`<div id="eq-fl-${id}" ${e.platform==="familylink"?"":"hidden"}><div class="row"><div class="field"><label for="eq-fldev-${id}">Enfant et appareil Family Link</label><select id="eq-fldev-${id}">${flo.join("")}</select></div></div>
-      <p>Family Link en lecture seule : la carte affiche l'état du téléphone (verrouillé, temps restant, coucher) ; rien n'est écrit chez Google. Cochez ci-dessus la ou les fiches réseau de ce même téléphone : Google ne donne pas son adresse MAC, la correspondance est manuelle.</p></div>`;
+      <p>Family Link piloté par pc-home : hors planning le téléphone est verrouillé, dans le planning il est déverrouillé, et le temps additionnel devient un bonus Family Link jusqu'à son heure de fin. Cochez ci-dessus la ou les fiches réseau de ce même téléphone : Google ne donne pas son adresse MAC, la correspondance est manuelle.</p></div>`;
     const st=isNew?"":`<p>${e.allowed?"Autorisé":"Coupé"} : ${esc(e.reason)}${v&&v.error?` · <b class="bad-txt">${esc(v.error)}</b>`:""}</p>`;
     return `<div class="card set">
       <h3>${isNew?"Nouvel équipement":`<span data-notr>${esc(e.name)}</span>`}</h3>${st}
@@ -1025,7 +1052,7 @@ function viewEquipmentSettings(){
   };
   const blank={id:0,name:"",platform:"none",profile_id:(PROFILES.find(p=>p.system===2)||{}).id,macs:[]};
   main.innerHTML=`<div class="toolbar"><h2>Équipements</h2><button class="btn primary" data-act="s-eqnew">${ICON.plus}Nouvel équipement</button></div>
-    <div class="notice info">${ICON.info}<div>Un <b>équipement</b> regroupe une ou plusieurs fiches réseau, une plateforme (Nintendo Switch, PlayStation 4, Family Link en lecture seule pour un téléphone, ou aucune) et un planning. <b>Autorisé = temps additionnel en cours ou planning ouvert</b>, appliqué à toutes ses fiches (box) et à sa plateforme. <b>+N</b> ouvre jusqu'à une heure donnée (même après minuit), puis le planning reprend la main.</div></div>`
+    <div class="notice info">${ICON.info}<div>Un <b>équipement</b> regroupe une ou plusieurs fiches réseau, une plateforme (Nintendo Switch, PlayStation 4, Family Link pour un téléphone, ou aucune) et un planning. <b>Autorisé = temps additionnel en cours ou planning ouvert</b>, appliqué à toutes ses fiches (box) et à sa plateforme. <b>+N</b> ouvre jusqu'à une heure donnée (même après minuit), puis le planning reprend la main.</div></div>`
     +(EQNEW?card(blank,true):"")
     +(S.length?S.map(e=>card(e,false)).join(""):`<div class="card empty">Aucun équipement.</div>`);
 }

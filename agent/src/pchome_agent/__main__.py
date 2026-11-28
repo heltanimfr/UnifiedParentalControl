@@ -44,7 +44,7 @@ def main() -> None:
     except Exception as e:                       # library missing outside the Docker image
         logging.warning("PS4 support unavailable: %s", e)
         ps4 = None
-    from .familylink import FamilyLinkManager      # read only, standard library only
+    from .familylink import FamilyLinkManager      # read + lock/unlock/bonus (0.23), standard library only
     familylink = FamilyLinkManager(cfg.timezone)
     runtime = Runtime(cfg, store, client, ctx, enforcer, nintendo, ps4, familylink)
     runtime.apply_all()
@@ -71,7 +71,7 @@ def main() -> None:
     stop.wait(15)                  # let the collector fill the box state first
     if not stop.is_set():
         t_enf.start()              # always running: the mode can change from the page
-        t_eq.start()               # platform writes (Nintendo, PS4) from the equipment's state (Family Link: read only)
+        t_eq.start()               # platform writes (Nintendo, PS4, Family Link) from the equipment's state
     stop.wait()
     enforcer.stop()
     runtime.stop_sync()

@@ -19,7 +19,7 @@ from typing import Any
 from .bbox.client import BboxClient
 from .enforcer import MODES
 from .equipment import (DRIVEN, EVENT_SOURCE, EXTRA_CHOICES, PLATFORM_LABEL, PLATFORMS, READ_ONLY,
-                        Decision, decide, new_timer, state_word)
+                        Decision, decide, fl_state, new_timer, state_word)
 from .store.migrate import migrate_to_equipment
 
 log = logging.getLogger(__name__)
@@ -41,6 +41,11 @@ RETRY_STEPS_S = (RETRY_S, 900, 3600)
 PS4_TIGHT_S = 300             # PS4 timer ending within 5 min: one fresh PSN reading asked (at most every 2 min)
 PS4_TIGHT_AGE_S = 120
 QUANTUM_MIN = 15              # Sony counts daily limits by quarters of an hour
+# Family Link (0.23): Google answers 200 even for an override that does not take (HAFamilyLink
+# #141), so every write is read back, after 3 s then 5 s more if the first reading disagrees.
+FL_VERIFY_S = (3, 5)
+FL_BONUS_TOL_S = 180          # bonus read back: end within 3 min of the timer's end
+FL_OWN_KEY = "familylink_own_overrides"   # bonuses pc-home posted: {device id: [[override id, end ts]]}
 
 
 def _ceil_quarter(minutes: float) -> int:
@@ -88,6 +93,8 @@ class Runtime:
         # a platform write is recorded only if the equipment did not change while it was sent
         self._gen: dict[int, int] = {}
         self._refresh_ts = 0.0                            # last fresh PSN reading asked by the sync
+        self._fl_ext: dict[int, str] = {}                 # Family Link bonus posted elsewhere, journaled once
+        self._fl_verify_s = FL_VERIFY_S
         self._stop = threading.Event()
         self._wake = threading.Event()
         ctx.override = enforcer.override = self.equipment_rule
@@ -101,7 +108,7 @@ class Runtime:
             ps4.member_get = self.ps4_member
             ps4.member_set = self.save_ps4_member
             ps4.on_event = lambda level, msg: store.record_event("ps4", level, msg)
-        if familylink is not None:                # read only: state changes of the reading are journaled
+        if familylink is not None:                # state changes of the reading are journaled
             familylink.on_event = lambda level, msg: store.record_event("familylink", level, msg)
 
     # -- reading -------------------------------------------------------------
@@ -293,13 +300,22 @@ class Runtime:
             out["platform_view"] = pv
         elif eq["platform"] == "familylink":
             out["familylink"] = {"child_id": eq.get("fl_child_id"), "device_id": eq.get("fl_device_id")}
-            out["platform_view"] = self.familylink_view(eq)
+            pv = self.familylink_view(eq)
+            fail = self._fail.get(eq["id"])
+            if fail and not pv.get("error"):
+                pv["error"] = f"écriture refusée : {fail['msg']}"
+            pv["wanted"] = {"state": "bonus" if fl_state(d).startswith("bonus@") else
+                            "unlocked" if d.allowed else "locked",
+                            "until": d.until if d.by == "timer" else None}
+            pv["bonus_external"] = self._fl_external(eq, pv, now)
+            pv["write_mode"] = getattr(self.enforcer, "mode", "off")
+            out["platform_view"] = pv
         return out
 
     def familylink_view(self, eq: dict[str, Any]) -> dict[str, Any]:
-        """Family Link state of the equipment's device, read only (nothing is written to Google)."""
+        """Family Link state read for the equipment's device (the writes are made by _sync_fl)."""
         if self.familylink is None:
-            return {"configured": False, "healthy": False, "read_only": True,
+            return {"configured": False, "healthy": False, "read_only": False,
                     "error": "module Family Link absent de cette image"}
         return self.familylink.device(eq.get("fl_child_id"), eq.get("fl_device_id"))
 
@@ -441,11 +457,25 @@ class Runtime:
     # -- platform writes: on state changes, and « blocked » re-asserted -------
     def sync_platforms(self) -> None:
         for eq in self.store.equipments():
-            if eq["platform"] in DRIVEN:
+            if eq["platform"] in DRIVEN or eq["platform"] == "familylink":
                 try:
-                    self._sync_one(eq)
+                    (self._sync_fl if eq["platform"] == "familylink" else self._sync_one)(eq)
                 except Exception as e:                     # never stop the other equipment
                     log.warning("equipment %s: sync failed: %s", eq["name"], e)
+
+    def _consistent(self, eid: int, now: float) -> tuple[Decision, dict[str, Any], int] | None:
+        """Equipment read again, decision and generation consistent (or None)."""
+        for _ in range(3):
+            with self._lock:
+                gen = self._gen.get(eid, 0)
+                eq = self.store.equipment(eid)
+            if eq is None:
+                return None
+            d = self._decide(eq, now)         # may clear an expired timer (generation bumped)
+            with self._lock:
+                if self._gen.get(eid, 0) == gen:
+                    return d, self.store.equipment(eid) or eq, gen
+        return None
 
     def _sync_one(self, eq: dict[str, Any]) -> None:
         """Writes the platform only when the wanted state changes (a « +N », its end or « back to
@@ -457,19 +487,10 @@ class Runtime:
         pv = self.platform_view(eq["platform"])
         now = time.time()
         eid = eq["id"]
-        for _ in range(3):                    # equipment read again, decision and generation consistent
-            with self._lock:
-                gen = self._gen.get(eid, 0)
-                eq = self.store.equipment(eid)
-            if eq is None:
-                return
-            d = self._decide(eq, now)         # may clear an expired timer (generation bumped)
-            with self._lock:
-                if self._gen.get(eid, 0) == gen:
-                    eq = self.store.equipment(eid) or eq
-                    break
-        else:
+        got = self._consistent(eid, now)
+        if got is None:
             return
+        d, eq, gen = got
         if (eq["platform"] == "ps4" and d.by == "timer" and d.until and d.until - now <= PS4_TIGHT_S
                 and pv.get("read_ts") and now - pv["read_ts"] > PS4_TIGHT_AGE_S
                 and now - self._refresh_ts > PS4_TIGHT_AGE_S):
@@ -538,23 +559,7 @@ class Runtime:
             else:
                 drv.set_allowed(d.allowed)
         except Exception as e:
-            msg = str(e) or e.__class__.__name__
-            want = state_word(d.allowed)
-            with self._lock:
-                changed = gen is not None and self._gen.get(eq["id"], 0) != gen
-            if changed:                                     # a gesture came during the call: no delay,
-                self.store.record_event(self._src(eq), "error",    # its own write goes at the next round
-                                        f"{eq['name']} : écriture {label} refusée ({msg})")
-                self._wake.set()
-                return
-            prev = self._fail.get(eq["id"])
-            count = prev["count"] + 1 if prev and prev["want"] == want else 1
-            self._fail[eq["id"]] = {"ts": time.time(), "msg": msg, "count": count, "want": want}
-            if not prev or prev["msg"] != msg:              # one journal line per error, not per retry
-                delay = RETRY_STEPS_S[min(count, len(RETRY_STEPS_S)) - 1]
-                self.store.record_event(self._src(eq), "error", f"{eq['name']} : écriture {label} refusée ({msg}), "
-                                                               f"nouvel essai dans {delay // 60} min, puis "
-                                                               f"toutes les {RETRY_STEPS_S[-1] // 60} min au plus")
+            self._write_failed(eq, label, str(e) or e.__class__.__name__, state_word(d.allowed), gen)
             return
         self._fail.pop(eq["id"], None)
         self._dry.pop(eq["id"], None)
@@ -574,6 +579,215 @@ class Runtime:
         self.store.record_event(self._src(eq), "ok",
                                 f"{eq['name']} : {'autorisé' if d.allowed else 'bloqué'} ({d.reason}), "
                                 f"{label} : {what}")
+
+    def _write_failed(self, eq: dict[str, Any], label: str, msg: str, want: str, gen: int | None) -> None:
+        """A platform write refused: tried again after 5, 15, then 60 min (one journal line per error)."""
+        with self._lock:
+            changed = gen is not None and self._gen.get(eq["id"], 0) != gen
+        if changed:                                     # a gesture came during the call: no delay,
+            self.store.record_event(self._src(eq), "error",    # its own write goes at the next round
+                                    f"{eq['name']} : écriture {label} refusée ({msg})")
+            self._wake.set()
+            return
+        prev = self._fail.get(eq["id"])
+        count = prev["count"] + 1 if prev and prev["want"] == want else 1
+        self._fail[eq["id"]] = {"ts": time.time(), "msg": msg, "count": count, "want": want}
+        if not prev or prev["msg"] != msg:              # one journal line per error, not per retry
+            delay = RETRY_STEPS_S[min(count, len(RETRY_STEPS_S)) - 1]
+            self.store.record_event(self._src(eq), "error", f"{eq['name']} : écriture {label} refusée ({msg}), "
+                                                           f"nouvel essai dans {delay // 60} min, puis "
+                                                           f"toutes les {RETRY_STEPS_S[-1] // 60} min au plus")
+
+    # -- Family Link (0.23): lock, unlock, bonus ---------------------------------
+    def _fl_own(self) -> dict[str, list]:
+        raw = self.store.settings().get(FL_OWN_KEY)
+        try:
+            data = json.loads(raw) if raw else {}
+        except ValueError:
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def _fl_own_set(self, dev: str, items: list) -> None:
+        data = self._fl_own()
+        now = time.time()
+        items = [it for it in items if isinstance(it, list) and len(it) == 2 and it[1] > now - 3600][-20:]
+        if items:
+            data[dev] = items
+        else:
+            data.pop(dev, None)
+        self.store.set_settings({FL_OWN_KEY: json.dumps(data) if data else None})
+
+    def _fl_own_ids(self, dev: str, now: float) -> list[str]:
+        """Bonuses pc-home posted on this device that may still run (Google stacks them: each
+        one is cancelled, HAFamilyLink discussion #142)."""
+        return [it[0] for it in self._fl_own().get(dev, []) if isinstance(it, list) and len(it) == 2 and it[1] > now]
+
+    def _fl_is_own(self, dev: str, pv: dict[str, Any]) -> bool:
+        """The override read was posted by pc-home: its id is one pc-home recorded, or it was
+        posted by the signed-in (dedicated) parent account."""
+        oid, by = pv.get("override_id"), pv.get("override_by")
+        if oid and any(it[0] == oid for it in self._fl_own().get(dev, []) if isinstance(it, list) and it):
+            return True
+        acc = getattr(self.familylink, "account_id", None)
+        return bool(by and acc and by == acc)
+
+    def _fl_external(self, eq: dict[str, Any], pv: dict[str, Any], now: float) -> bool:
+        bu = pv.get("bonus_until")
+        return bool(bu and bu > now and not self._fl_is_own(eq.get("fl_device_id") or "", pv))
+
+    def _fl_what(self, want: str) -> str:
+        if want.startswith("bonus@"):
+            return f"bonus jusqu'à {self._hhmm(int(want[6:]))}"
+        return "déverrouillé" if want == "allowed" else "verrouillé"
+
+    def _sync_fl(self, eq: dict[str, Any]) -> None:
+        """Family Link, same contract as the consoles: written only when the wanted state changes
+        (« +N », its end, « back to the planning », planning range, save), « locked » re-asserted at
+        most every 15 min when a fresh reading shows the phone unlocked (never over a bonus), a
+        pc-home bonus written again once after midnight if Google dropped it. A bonus posted in
+        the Family Link app is left alone (journaled once): nothing is written to that phone
+        until it is over. Nothing is written while the reading is unknown, stale, expired or in
+        error, nor with ENFORCE=off; ENFORCE=dry journals what would be written."""
+        if self.familylink is None:
+            return
+        now = time.time()
+        eid = eq["id"]
+        got = self._consistent(eid, now)
+        if got is None:
+            return
+        d, eq, gen = got
+        pv = self.familylink_view(eq)
+        if not pv.get("configured") or not pv.get("healthy") or not eq.get("fl_child_id") or not eq.get("fl_device_id"):
+            return
+        want = fl_state(d)
+        bu = pv.get("bonus_until")
+        bonus_on = bool(bu and bu > now)
+        if self._fl_external(eq, pv, now):
+            key = f"{pv.get('override_id')}/{int(bu)}"
+            if self._fl_ext.get(eid) != key:
+                self._fl_ext[eid] = key
+                self.store.record_event(self._src(eq), "info",
+                                        f"{eq['name']} : bonus Family Link posé hors pc-home jusqu'à "
+                                        f"{self._hhmm(bu)}, laissé tel quel")
+            return
+        self._fl_ext.pop(eid, None)
+        fail = self._fail.get(eid)
+        if fail:
+            if fail["want"] != want:                              # wanted state changed: no more waiting
+                self._fail.pop(eid, None)
+            elif now - fail["ts"] < RETRY_STEPS_S[min(fail["count"], len(RETRY_STEPS_S)) - 1]:
+                return
+        last = eq["platform_ts"] or 0
+        fresh_since = (pv.get("read_ts") or 0) > last
+        tz = getattr(self.ctx, "tz", None)
+        if want != eq["platform_state"]:
+            self._write_fl(eq, d, want, pv, gen)
+        elif (want == "blocked" and pv.get("locked") is False and not bonus_on and fresh_since
+              and now - last >= REASSERT_S):
+            self._write_fl(eq, d, want, pv, gen, was="allowed")
+        elif (want.startswith("bonus@") and pv.get("locked") is True and not bonus_on and fresh_since
+              and d.until and d.until - now > 120
+              and datetime.fromtimestamp(last, tz).date() != datetime.fromtimestamp(now, tz).date()):
+            self._write_fl(eq, d, want, pv, gen, was="minuit")      # bonus dropped at the change of day
+
+    def _write_fl(self, eq: dict[str, Any], d: Decision, want: str, pv: dict[str, Any], gen: int,
+                  was: str | None = None) -> None:
+        """Cancels the bonuses pc-home posted on the phone, then writes the wanted state (bonus of
+        the time left, unlock or lock), then reads it back to confirm."""
+        eid, man = eq["id"], self.familylink
+        child, dev = eq["fl_child_id"], eq["fl_device_id"]
+        what = self._fl_what(want)
+        mode = getattr(self.enforcer, "mode", "off")
+        if mode != "on":
+            if mode == "dry" and self._dry.get(eid) != want:
+                self._dry[eid] = want
+                self.store.record_event(self._src(eq), "info", f"simulation : {eq['name']} : écrirait "
+                                        f"{'autorisé' if d.allowed else 'bloqué'} ({d.reason}), Family Link : {what}")
+            return
+
+        def moved() -> bool:
+            with self._lock:
+                if self._gen.get(eid, 0) == gen:
+                    return False
+                self.store.set_equipment(eid, platform_state=None)   # written again at the next round
+            self._wake.set()
+            return True
+        try:
+            own = set(self._fl_own_ids(dev, time.time()))
+            if pv.get("bonus_until") and pv.get("override_id") and self._fl_is_own(dev, pv):
+                own.add(pv["override_id"])
+            for oid in sorted(own):
+                man.cancel(child, oid)
+                self._fl_own_set(dev, [it for it in self._fl_own().get(dev, []) if it[0] != oid])
+                if moved():
+                    return
+            if want.startswith("bonus@"):
+                secs = int(-(-(d.until - time.time()) // 1))
+                if secs < 60:                     # the timer ends within a minute: the planning follows
+                    return
+                secs = min(secs, 24 * 3600)
+                oid = man.write(child, dev, 10, secs)
+                if oid:
+                    self._fl_own_set(dev, self._fl_own().get(dev, []) + [[oid, time.time() + secs]])
+            else:
+                man.write(child, dev, 4 if d.allowed else 1)
+        except Exception as e:
+            self._write_failed(eq, "Family Link", str(e) or e.__class__.__name__, want, gen)
+            return
+        if moved():
+            return
+        ok, seen = self._fl_confirm(child, dev, d, want)
+        if ok is False:
+            self._write_failed(eq, "Family Link", f"non confirmée par la relecture, état lu : {seen}", want, gen)
+            return
+        if ok and want.startswith("bonus@"):           # id not in Google's answer: taken from the reading
+            v = man.device(child, dev)
+            items = self._fl_own().get(dev, [])
+            if v.get("override_id") and v.get("bonus_until") and not any(it[0] == v["override_id"] for it in items):
+                self._fl_own_set(dev, items + [[v["override_id"], v["bonus_until"]]])
+        self._fail.pop(eid, None)
+        self._dry.pop(eid, None)
+        with self._lock:
+            if self._gen.get(eid, 0) != gen:
+                self.store.set_equipment(eid, platform_state=None)
+                self._wake.set()
+                return
+            self.store.set_equipment(eid, platform_state=want, platform_ts=time.time())
+        tail = "" if ok else " (relecture impossible)"
+        if was == "minuit":
+            self.store.record_event(self._src(eq), "info", f"{eq['name']} : Family Link : {what} (reposé après minuit)"
+                                                          f"{tail}")
+        elif was is not None:
+            self.store.record_event(self._src(eq), "info",
+                                    f"{eq['name']} : ré-application : blocage rétabli (état lu : {was}){tail}")
+        else:
+            self.store.record_event(self._src(eq), "ok", f"{eq['name']} : {'autorisé' if d.allowed else 'bloqué'} "
+                                                        f"({d.reason}), Family Link : {what}{tail}")
+
+    def _fl_confirm(self, child: str, dev: str, d: Decision, want: str) -> tuple[bool | None, str | None]:
+        """(confirmed, state read): True / False, or None when it could not be read again."""
+        seen = None
+        for delay in self._fl_verify_s:
+            if delay and self._stop.wait(delay):
+                return None, None
+            try:
+                self.familylink.read(force=True)
+            except Exception:
+                return None, None
+            v = self.familylink.device(child, dev)
+            if not v.get("healthy") or v.get("locked") is None:
+                return None, None
+            bu = v.get("bonus_until")
+            seen = f"bonus jusqu'à {self._hhmm(bu)}" if bu else "verrouillé" if v["locked"] else "déverrouillé"
+            if want == "blocked":
+                ok = v["locked"] is True
+            elif want == "allowed":
+                ok = v["locked"] is False
+            else:
+                ok = bool(bu) and abs(bu - (d.until or 0)) <= FL_BONUS_TOL_S
+            if ok:
+                return True, seen
+        return False, seen
 
     def run_sync(self) -> None:
         """Thread: platform sync every SYNC_S, and at once after a change (poke)."""
@@ -772,7 +986,7 @@ class Runtime:
         self.store.record_event("agent", "ok", f"réglages : compte Nintendo connecté ({len(consoles)} console(s))")
         return consoles
 
-    # -- Family Link (read only) ---------------------------------------------------
+    # -- Family Link settings ------------------------------------------------------
     def update_familylink(self, url: Any, api_key: Any, email: Any) -> None:
         """Address of the login service, its API key (empty = keep) and the parent account's email
         (display only). No Google password here: the parent signs in on the service's own page."""
