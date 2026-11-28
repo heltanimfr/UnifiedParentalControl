@@ -1,6 +1,6 @@
 [project]
 name = "pchome-agent"
-version = "0.20.0"
+version = "0.20.1"
 description = "Agent maison : lit la box en continu et sert la vue Activité (lecture seule)"
 requires-python = ">=3.11"
 dependencies = []
@@ -8,7 +8,7 @@ dependencies = []
 [project.optional-dependencies]
 test = ["pytest"]
 # Nintendo Switch parental controls (unofficial API); installed in the Docker image.
-nintendo = ["pynintendoparental==2.6.3"]
+nintendo = ["pynintendoparental==2.7.1"]
 # PlayStation parental control via the Sony Family (ohana) cloud API (unofficial).
 ps4 = ["psnfamily>=0.6.0"]
 

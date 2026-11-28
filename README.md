@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.20.0.
+Status: personal project, in daily use at home. Version 0.20.1.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -53,9 +53,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.20.0 .
+docker build -t pchome-agent:0.20.1 .
 # if you build on another machine:
-docker save pchome-agent:0.20.0 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.20.1 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:
