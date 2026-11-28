@@ -89,11 +89,13 @@ CREATE INDEX IF NOT EXISTS extra_grants_ts ON extra_grants(ts);
 CREATE TABLE IF NOT EXISTS equipment (      -- what a child uses: MAC(s), a platform, a planning, a timer (0.21)
     id             INTEGER PRIMARY KEY,
     name           TEXT NOT NULL UNIQUE,
-    platform       TEXT NOT NULL DEFAULT 'none',   -- none | nintendo | ps4 (familylink: phase 2)
+    platform       TEXT NOT NULL DEFAULT 'none',   -- none | nintendo | ps4 | familylink (0.22, read only)
     profile_id     INTEGER REFERENCES profiles(id) ON DELETE SET NULL,   -- NULL = « Pas d'internet »
     timer_until    REAL,                -- added time: allowed until this epoch, whatever the planning
     platform_state TEXT,                -- last state written to the platform: allowed | blocked | NULL (never)
-    platform_ts    REAL                 -- when it was written
+    platform_ts    REAL,                -- when it was written
+    fl_child_id    TEXT,                -- Family Link (0.22): supervised child (Google user id)
+    fl_device_id   TEXT                 -- Family Link (0.22): device of that child (Google device id)
 );
 CREATE TABLE IF NOT EXISTS equipment_macs (
     mac          TEXT PRIMARY KEY,      -- a network device belongs to one equipment at most
@@ -115,6 +117,11 @@ class Store:
         with self._lock:
             self._db.execute("PRAGMA foreign_keys = ON")
             self._db.executescript(SCHEMA)
+            # 0.22: Family Link columns added to an equipment table of 0.21
+            cols = {r["name"] for r in self._db.execute("PRAGMA table_info(equipment)")}
+            for col in ("fl_child_id", "fl_device_id"):
+                if col not in cols:
+                    self._db.execute(f"ALTER TABLE equipment ADD COLUMN {col} TEXT")
             # two fixed profiles with fixed names (1: no restriction, 2: no Internet);
             # older databases are migrated (former "Parents" / "Tout ouvert" / "Tout fermé")
             for kind, name, free in ((1, OPEN_NAME, 1), (2, CLOSED_NAME, 0)):
@@ -267,20 +274,22 @@ class Store:
         return next((e for e in self.equipments() if e["id"] == eid), None)
 
     def save_equipment(self, eid: int, name: str, platform: str, profile_id: int | None,
-                       macs: list[str]) -> int:
-        """Create (eid == 0) or update an equipment and replace its MAC list.
+                       macs: list[str], fl: tuple[str | None, str | None] = (None, None)) -> int:
+        """Create (eid == 0) or update an equipment and replace its MAC list. fl = (child id,
+        device id) of a Family Link equipment, (None, None) otherwise.
         ValueError on a duplicate name or a MAC of another equipment; KeyError if eid is unknown."""
         with self._lock, self._db:
             try:
                 if eid == 0:
-                    eid = self._db.execute("INSERT INTO equipment(name, platform, profile_id) VALUES (?,?,?)",
-                                           (name, platform, profile_id)).lastrowid
+                    eid = self._db.execute("INSERT INTO equipment(name, platform, profile_id, fl_child_id, "
+                                           "fl_device_id) VALUES (?,?,?,?,?)",
+                                           (name, platform, profile_id, *fl)).lastrowid
                 else:
                     cur = self._db.execute("SELECT platform FROM equipment WHERE id = ?", (eid,)).fetchone()
                     if not cur:
                         raise KeyError(eid)
-                    self._db.execute("UPDATE equipment SET name = ?, platform = ?, profile_id = ? WHERE id = ?",
-                                     (name, platform, profile_id, eid))
+                    self._db.execute("UPDATE equipment SET name = ?, platform = ?, profile_id = ?, fl_child_id = ?, "
+                                     "fl_device_id = ? WHERE id = ?", (name, platform, profile_id, *fl, eid))
                     if cur["platform"] != platform:       # new platform: its state is unknown
                         self._db.execute("UPDATE equipment SET platform_state = NULL, platform_ts = NULL "
                                          "WHERE id = ?", (eid,))

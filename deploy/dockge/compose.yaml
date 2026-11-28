@@ -2,7 +2,7 @@
 # Les réglages (dont le mot de passe de la box) sont dans le .env de la stack, éditable dans Dockge.
 services:
   pchome-agent:
-    image: pchome-agent:${PCHOME_VERSION:-0.21.0}
+    image: pchome-agent:${PCHOME_VERSION:-0.22.0}
     container_name: pchome-agent
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -29,6 +29,12 @@ services:
       # (ensuite : Réglages → Équipements). PS4_UNLOCK_MIN : limite par jour quand la PS4 est autorisée.
       PS4_MAC: ${PS4_MAC:-}
       PS4_UNLOCK_MIN: ${PS4_UNLOCK_MIN:-240}
+      # Family Link (lecture seule, 0.22) : service de connexion Google séparé (stack familylink-auth,
+      # image du projet noiwid/HAFamilyLink) et sa clé d'API ; réglables aussi dans Réglages → Family Link.
+      FAMILYLINK_URL: ${FAMILYLINK_URL:-}
+      FAMILYLINK_API_KEY: ${FAMILYLINK_API_KEY:-}
+      # Clé publique de l'appli web Family Link (en-tête X-Goog-Api-Key) : sans elle, pas de lecture (voir README).
+      FAMILYLINK_GOOGLE_API_KEY: ${FAMILYLINK_GOOGLE_API_KEY:-}
       TIMEZONE: ${TIMEZONE:-Europe/Paris}
       TZ: ${TIMEZONE:-Europe/Paris}
       DB_PATH: /data/pchome.sqlite

@@ -16,6 +16,7 @@ All screenshots come from the demo instance (`docs/demo/demo_server.py`): device
   - [Équipements: equipment](#équipements-equipment)
   - [Switch](#switch)
   - [PS4](#ps4)
+  - [Family Link](#family-link)
   - [Journal](#journal)
 - [How rules combine](#how-rules-combine)
 - [Troubleshooting](#troubleshooting)
@@ -28,6 +29,7 @@ All screenshots come from the demo instance (`docs/demo/demo_server.py`): device
 4. Mark your own laptop and the server as **protected** (never cut).
 5. Create your time profiles in **Réglages → Plannings** and assign them to devices.
 6. Declare what the children use (Switch, PS4, TV, phones) in **Réglages → Équipements**.
+7. Optional: connect Google Family Link in **Réglages → Family Link** to see each phone's Family Link state on its card (read only).
 
 The badge at the top right sums up the agent state: **Plannings appliqués** (profiles applied), simulation, or stopped.
 
@@ -128,10 +130,12 @@ An **equipment** is what a child uses. It has:
 
 - a **name**;
 - one or more **network devices** (a console's Wi-Fi and dock; a phone's random MAC and MLO MAC; a streaming box on Wi-Fi and Ethernet): tick all of them, they always follow the same rule;
-- a **platform**: **Nintendo Switch**, **PlayStation 4**, or **aucune** (none) for a TV or a phone. There is at most one Switch and one PS4 equipment;
+- a **platform**: **Nintendo Switch**, **PlayStation 4**, **Family Link** (read only, for a child's Android phone), or **aucune** (none) for a TV or a phone. There is at most one Switch and one PS4 equipment;
 - a **profile**.
 
 **Nouvel équipement** adds one; **Enregistrer** saves, **Supprimer** deletes it (its devices go back to their own profile; a console is blocked first when the agent can reach it, otherwise it keeps its last state). A network device belongs to one equipment only. Every device of the PlayStation 4 equipment keeps Internet at all times: tick only the console there.
+
+With the **Family Link** platform, also pick the child and the device in **Enfant et appareil Family Link** (lists read from Google, see [Family Link](#family-link)), then tick the phone's network devices: Google does not give the phone's MAC address, so this match is manual. The card then shows the Family Link state; the phone's Wi-Fi still follows the profile and extra time as for any equipment.
 
 To go back to version 0.20.1, see the README (what was changed in 0.21 is lost). Protected devices and devices already in another equipment are not offered.
 
@@ -153,6 +157,19 @@ Click **Se connecter** (log in) and sign in with the parent account used by the 
 4. Create (or check) the PS4 equipment in **Réglages → Équipements**.
 
 The child must play **signed in to PSN and online**: offline or local profiles cannot be controlled. A change made in the Sony app is overwritten by the agent (the block is re-applied).
+
+### Family Link
+
+Read only (0.22): the agent shows each phone's **Family Link** state on its card — locked or unlocked (and why: bedtime, school time, screen time used up, a parent's lock, bonus time), screen time left and used today, bedtime running. It **never changes anything at Google**: lock, unlock and bonus stay in the Family Link app. The **+N** of a phone still opens its Wi-Fi only.
+
+There is no public Google API: the agent uses the web session of a **dedicated parent Google account** (create one and add it as a second parent in Family Link; never use your main account). The sign-in happens in a separate **login service** (the `familylink-auth` container of the HAFamilyLink project, run as its own stack on the server), which keeps the session; the agent reads it from there.
+
+1. Deploy the login service and note its address (e.g. `http://<server>:8099`) and its API key; set `FAMILYLINK_GOOGLE_API_KEY` in the agent's `.env` (see the README), without it the reading stays disabled.
+2. In **Réglages → Family Link**, fill **Adresse du service**, **Clé d'API du service** and, for display, the parent account's email; **Enregistrer**. The key is never shown again.
+3. **Se connecter à Google**: the agent asks the login service to open the Google sign-in (the service key stays on the server) and the page opens the service's screen (noVNC, asks the service's VNC password) in a new tab. Sign in there with the dedicated account (no Google password is typed in this page). The settings page follows the sign-in by itself; then **Session Google** turns **connectée** and lists the children and their devices.
+4. Create the phone equipment with the **Family Link** platform (see [Equipment](#équipements-equipment)).
+
+The state is read every 5 minutes, and at most every 2 minutes while the page is open. When Google ends the session (HTTP 401), the state shows **expirée** and the cards say so: the agent stops calling Google until you sign in again with **Se connecter à Google**. If Google refuses a reading without ending the session (HTTP 403 or 429), the agent tries again after 5, 15, then 60 minutes. If the signed-in Google account is not the expected parent email, the page warns.
 
 ### Journal
 
@@ -183,4 +200,6 @@ Good to know about the Switch: after each change sent to Nintendo, its Internet 
 | Switch shows "envoi en cours" | The console must be online to receive the change; the agent keeps its Internet open while waiting (up to 10 min). |
 | Red error under a console | Nintendo or PSN unreachable or session expired: nothing is sent to the console until it is back; the Wi-Fi still follows the profile. Reconnect the account in **Réglages → Switch** or **PS4** if asked. |
 | PlayStation shows **PSN à reconnecter** | Paste a new `npsso` in **Réglages → PS4**. |
+| Phone card shows **session Google expirée** | **Réglages → Family Link → Se connecter à Google**, sign in with the dedicated parent account, then **Actualiser**. |
+| Phone card shows **appareil Family Link introuvable** | The device was removed from Family Link or another one was chosen: pick it again in the phone's equipment. |
 | Extra time given but an app still offline | Restart the app; some apps reconnect slowly. |

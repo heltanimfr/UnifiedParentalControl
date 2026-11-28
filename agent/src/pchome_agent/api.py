@@ -434,12 +434,17 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                 if url.path == "/api/ps4":
                     return self._json(200, ps4_status())
                 if url.path == "/api/equipment":
+                    if runtime is not None:
+                        runtime.familylink_wanted()       # page open: Family Link read again (bounded)
                     return self._json(200, equipment_view())
                 if url.path == "/api/journal":
                     limit = min(int(q.get("limit", "200")), 1000)
                     return self._json(200, {"journal": build_journal(store, limit, q.get("routine") == "1")})
                 if url.path == "/api/settings" and runtime is not None:
                     return self._json(200, settings_view())
+                if url.path == "/api/settings/familylink/auth" and runtime is not None:
+                    code, body = settings_call(runtime.familylink_auth_status)   # sign-in progress
+                    return self._json(code, body.get("result", body))
                 if url.path == "/api/activity":
                     return self._json(200, build_activity(store, q.get("window", "15"), poll_hosts_s, ctx=ctx))
                 if url.path == "/api/usage":
@@ -473,6 +478,17 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                     return self._json(*settings_call(lambda: {"login_url": runtime.nintendo.login_start()}))
                 if parts[3:] == ["login", "finish"]:
                     return self._json(*settings_call(runtime.nintendo_login_finish, body.get("url")))
+                return self._json(404, {"error": "not found"})
+            # /api/settings/familylink/login : the agent starts the Google sign-in in the login service
+            # (its key stays here) and answers the noVNC address; /refresh : read Family Link now
+            if parts[:3] == ["api", "settings", "familylink"] and runtime is not None:
+                if parts[3:] == ["login"]:
+                    if not token and auth is None:          # page open to the whole home network
+                        return self._json(403, {"error": "Family Link : connexion Google refusée tant que la page "
+                                                         "est ouverte sans mot de passe (AUTH_PASSWORD ou APP_TOKEN)"})
+                    return self._json(*settings_call(runtime.familylink_login_start))
+                if parts[3:] == ["refresh"]:
+                    return self._json(*settings_call(runtime.familylink_refresh))
                 return self._json(404, {"error": "not found"})
             if parts == ["api", "equipment"] and runtime is not None:
                 try:
@@ -520,6 +536,9 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                     return self._json(*settings_call(runtime.update_protected, body.get("macs")))
                 if parts[2] == "nintendo":
                     return self._json(*settings_call(runtime.update_nintendo, body.get("device_id")))
+                if parts[2] == "familylink":
+                    return self._json(*settings_call(runtime.update_familylink, body.get("url", ""),
+                                                     body.get("api_key"), body.get("email")))
                 return self._json(404, {"error": "not found"})
             # /api/settings/ps4/connect {npsso} : connect PSN (Family Manager), list children
             if parts == ["api", "settings", "ps4", "connect"] and runtime is not None:
@@ -606,6 +625,8 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                 return self._json(*settings_call(runtime.nintendo_logout))
             if parts == ["api", "settings", "ps4"] and runtime is not None:
                 return self._json(*settings_call(runtime.ps4_logout))
+            if parts == ["api", "settings", "familylink"] and runtime is not None:
+                return self._json(*settings_call(runtime.familylink_forget))
             if len(parts) == 3 and parts[:2] == ["api", "equipment"] and parts[2].isdigit() and runtime is not None:
                 try:
                     runtime.delete_equipment(int(parts[2]))

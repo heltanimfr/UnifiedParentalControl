@@ -362,11 +362,58 @@ const TR_EXACT=new Map(Object.entries({
 "Plateforme PlayStation 4 : toutes les fiches de l'équipement gardent Internet en permanence (la console doit rester en ligne) ; n'y cochez que la console.":"PlayStation 4 platform: every device of the equipment keeps Internet at all times (the console must stay online); tick only the console.",
 "Confirmer : la console sera bloquée, puis l'équipement supprimé":"Confirm: the console will be blocked, then the equipment deleted",
 "limite PSN illisible":"PSN limit unreadable","équipement inconnu":"unknown equipment","nom de l'équipement : de 1 à 30 caractères":"equipment name: 1 to 30 characters",
-"Family Link : prévu pour une prochaine version":"Family Link: planned for a later version","planning inconnu":"unknown schedule","planning : identifiant entier attendu":"schedule: integer id expected",
+"planning inconnu":"unknown schedule","planning : identifiant entier attendu":"schedule: integer id expected",
+"Session Google":"Google session","Service de connexion":"Login service","Adresse du service":"Service address","Clé d'API du service":"Service API key",
+"Email du compte parent (affichage)":"Parent account email (display)","définie : laisser vide pour la garder":"set: leave empty to keep it","à renseigner":"to fill in",
+"Se connecter à Google":"Sign in to Google","Actualiser":"Refresh","Effacer la clé":"Clear the key","Confirmer l'effacement de la clé":"Confirm clearing the key",
+"non configurée":"not set up","jamais lue":"never read","expirée":"expired","en échec":"failed","aucun appareil":"no device",
+"Compte lu chez Google :":"Account read from Google:","Compte parent prévu :":"Expected parent account:","Enfants et appareils lus chez Google :":"Children and devices read from Google:",
+"« Se connecter à Google » demande au service de connexion (sur le NAS) d'ouvrir la connexion Google et affiche son écran (noVNC, mot de passe VNC du service) dans un nouvel onglet : s'y connecter avec le compte Google parent dédié. L'état ci-dessus se met à jour tout seul. Aucun mot de passe Google n'est saisi dans cette page.":"« Sign in to Google » asks the login service (on the NAS) to open the Google sign-in and shows its screen (noVNC, the service's VNC password) in a new tab: sign in there with the dedicated parent Google account. The state above updates by itself. No Google password is typed in this page.",
+"Le compte connecté chez Google n'est pas le compte parent prévu : se reconnecter avec le compte dédié.":"The account signed in at Google is not the expected parent account: sign in again with the dedicated account.",
+"Lecture désactivée : clé Google de l'appli web Family Link absente (FAMILYLINK_GOOGLE_API_KEY dans le .env de la stack, voir le README).":"Reading disabled: Google key of the Family Link web app missing (FAMILYLINK_GOOGLE_API_KEY in the stack's .env, see the README).",
+"Ouverture de la connexion Google…":"Opening the Google sign-in…",
+"Family Link : connexion Google refusée tant que la page est ouverte sans mot de passe (AUTH_PASSWORD ou APP_TOKEN)":"Family Link: Google sign-in refused while the page is open without a password (AUTH_PASSWORD or APP_TOKEN)","Connexion Google ouverte (noVNC) dans un nouvel onglet":"Google sign-in opened (noVNC) in a new tab",
+"La clé n'est jamais réaffichée. Family Link est en":"The key is never shown again. Family Link is","lecture seule":"read only",
+": l'agent lit l'état des téléphones (verrouillé, temps d'écran, coucher) toutes les 5 minutes, et à la demande quand la page est ouverte, et l'affiche sur leur carte, sans rien changer chez Google. Le Wi-Fi d'un téléphone suit toujours son planning et le temps additionnel.":": the agent reads the phones' state (locked, screen time, bedtime) every 5 minutes, and on demand while the page is open, and shows it on their card, without changing anything at Google. A phone's Wi-Fi still follows its schedule and extra time.",
+"Le module Family Link n'est pas installé dans cette version de l'agent.":"The Family Link module is not installed in this version of the agent.",
+"Enfant et appareil Family Link":"Family Link child and device","— choisir —":"— choose —","(choix enregistré, non relu chez Google)":"(saved choice, not read again from Google)",
+"Family Link en lecture seule : la carte affiche l'état du téléphone (verrouillé, temps restant, coucher) ; rien n'est écrit chez Google. Cochez ci-dessus la ou les fiches réseau de ce même téléphone : Google ne donne pas son adresse MAC, la correspondance est manuelle.":"Family Link read only: the card shows the phone's state (locked, time left, bedtime); nothing is written to Google. Tick above the network device(s) of this same phone: Google does not give its MAC address, the match is manual.",
+"Family Link en lecture seule : l'agent affiche l'état du téléphone sans rien changer chez Google ; le Wi-Fi suit le planning et le temps additionnel":"Family Link read only: the agent shows the phone's state without changing anything at Google; the Wi-Fi follows the schedule and extra time",
+"Lecture de Family Link…":"Reading Family Link…","Family Link relu":"Family Link read again","Réglages Family Link enregistrés":"Family Link settings saved","Clé effacée":"Key cleared",
+"Page de connexion ouverte dans un nouvel onglet":"Login page opened in a new tab","Family Link":"Family Link",
+"module Family Link absent de cette image":"Family Link module missing from this image",
+"Family Link : choisir l'enfant et l'appareil (Réglages → Family Link d'abord)":"Family Link: choose the child and the device (Settings → Family Link first)",
+"Family Link : enfant ou appareil inconnu chez Google":"Family Link: child or device unknown at Google","Family Link : cet appareil est déjà dans un autre équipement":"Family Link: this device is already in another equipment",
+"Family Link : adresse du service et clé d'API à renseigner d'abord":"Family Link: fill in the service address and API key first",
+"Family Link : adresse du service attendue, ex. http://<nas>:8099":"Family Link: service address expected, e.g. http://<nas>:8099",
+"Family Link : clé d'API invalide":"Family Link: invalid API key","Family Link : adresse email invalide":"Family Link: invalid email address",
 "Wi-Fi":"Wi-Fi","Ethernet":"Ethernet","Box":"Box","Switch":"Switch","PS4":"PS4","TV":"TV","Agent":"Agent"
 }));
 for(const [k,v] of [...TR_EXACT])if(/emps ajouté/.test(k))TR_EXACT.set(k.replace(/emps ajouté/g,"emps additionnel"),v);   // « Temps additionnel » (0.21)
 const TR_RULES=[
+ // Family Link (0.22, lecture seule)
+ [/session Google expirée(?: \(HTTP (\d+)\))?, à refaire/g,(m,a)=>"Google session expired"+(a?" (HTTP "+a+")":"")+", sign in again"],[/Réglages → Family Link → Se connecter à Google/g,"Settings → Family Link → Sign in to Google"],[/Réglages → Family Link/g,"Settings → Family Link"],
+ [/Family Link non configuré/g,"Family Link not set up"],[/lecture Family Link…/g,"reading Family Link…"],[/appareil Family Link introuvable/g,"Family Link device not found"],[/état Family Link périmé/g,"Family Link state outdated"],
+ [/aucune session Google dans le service de connexion/g,"no Google session in the login service"],[/clé d'API refusée par le service de connexion/g,"API key refused by the login service"],[/service de connexion : /g,"login service: "],
+ [/réponse Google inattendue/g,"unexpected Google answer"],[/Google : réponse illisible/g,"Google: unreadable answer"],[/Google : /g,"Google: "],[/injoignable \(/g,"unreachable ("],
+ [/Family Link : verrouillé/g,"Family Link: locked"],[/Family Link : déverrouillé/g,"Family Link: unlocked"],[/\(déverrouillé par un parent\)/g,"(unlocked by a parent)"],[/\(verrouillé par un parent\)/g,"(locked by a parent)"],
+ [/\(temps bonus\)/g,"(bonus time)"],[/\(heure du coucher\)/g,"(bedtime)"],[/\(temps scolaire\)/g,"(school time)"],[/\(temps d'écran épuisé\)/g,"(screen time used up)"],
+ [/reste (.+?) aujourd'hui/g,"$1 left today"],[/sans limite du jour/g,"no daily limit"],[/écran (\d[^·]*?) aujourd'hui/g,"screen $1 today"],[/coucher actif/g,"bedtime on"],[/bonus jusqu'à/g,"bonus until"],
+ [/Family Link : connecté, (\d+) enfant\(s\), (\d+) appareil\(s\)/,"Family Link: connected, $1 child(ren), $2 device(s)"],[/Family Link : lecture rétablie \((\d+) appareil\(s\)\)/,"Family Link: reading restored ($1 device(s))"],
+ [/Family Link enregistré \(service (.+), clé (changée|inchangée)\)/,(m,a,b)=>"Family Link saved (service "+a.replace("non renseigné","not set")+", key "+(b==="changée"?"changed":"unchanged")+")"],[/clé du service Family Link effacée/,"Family Link service key cleared"],
+ [/ · suit le planning /g," · follows schedule "],[/ · temps additionnel, puis planning /g," · extra time, then schedule "],
+ [/adresse du service attendue, ex\./g,"service address expected, e.g."],[/clé d'API invalide/g,"invalid API key"],[/adresse email invalide/g,"invalid email address"],
+ [/choisir l'enfant et l'appareil \((?:Réglages|Settings) → Family Link d'abord\)/g,"choose the child and the device (Settings → Family Link first)"],
+ [/enfant ou appareil inconnu chez Google/g,"child or device unknown at Google"],[/cet appareil est déjà dans un autre équipement/g,"this device is already in another equipment"],
+ [/adresse du service et clé d'API à renseigner d'abord/g,"fill in the service address and API key first"],[/module Family Link absent de cette image/g,"Family Link module missing from this image"],
+ [/temps bonus terminé, relecture…/g,"bonus time over, reading again…"],[/accès refusé \(HTTP (\d+)\), nouvel essai dans (\d+) min/g,"access refused (HTTP $1), retry in $2 min"],
+ [/redirection refusée/g,"redirect refused"],[/connexion Google refusée tant que la page est ouverte sans mot de passe/g,"Google sign-in refused while the page is open without a password"],[/nouvelle adresse du service, ressaisir la clé d'API/g,"new service address, enter the API key again"],
+ [/Family Link non configuré : /g,"Family Link not set up: "],[/adresse du service et clé d'API à renseigner/g,"service address and API key to fill in"],
+ [/clé Google de l'appli web Family Link absente \(FAMILYLINK_GOOGLE_API_KEY dans le \.env de la stack\) : lecture désactivée/g,"Google key of the Family Link web app missing (FAMILYLINK_GOOGLE_API_KEY in the stack's .env): reading disabled"],
+ [/connexion Google lancée dans le service de connexion/g,"Google sign-in started in the login service"],[/^Déjà relu il y a moins de 30 s$/,"Already read less than 30 s ago"],
+ [/^Connexion : /,"Sign-in: "],[/connexion en cours dans le service/g,"sign-in in progress in the service"],[/connexion terminée/g,"sign-in finished"],[/délai de connexion dépassé/g,"sign-in timed out"],
+ [/connexion en échec/g,"sign-in failed"],[/connexion introuvable/g,"sign-in not found"],[/session Google présente dans le service/g,"Google session present in the service"],
+ [/Family Link : /g,"Family Link: "],
  // nombres et unités
  [/(\d),(\d)/g,"$1.$2"],[/\bMo\b/g,"MB"],[/\bGo\b/g,"GB"],[/\bko\b/g,"kB"],[/(\d) o\b/g,"$1 B"],
  // en-têtes et sous-titres
@@ -390,7 +437,7 @@ const TR_RULES=[
  [/ : écriture (.+) refusée \((.+)\), nouvel essai dans (\d+) min/," : $1 write refused ($2), retry in $3 min"],[/\(état lu : (\w+)\)/,"(state read: $1)"],[/^écriture refusée : /,"write refused: "],
  [/migration 0\.21 : (\d+) équipement\(s\) créé\(s\)/,"migration 0.21: $1 equipment created"],[/console Nintendo choisie/,"Nintendo console chosen"],
  [/^(Autorisé|Coupé) : /,(m,a)=>({"Autorisé":"Allowed","Coupé":"Cut"})[a]+": "],[/ · limite 0/," · limit 0"],[/\bjeu (autorisé|bloqué)\b/,(m,a)=>"play "+({"autorisé":"allowed","bloqué":"blocked"})[a]],
- [/^Un $/,"An "],[/^regroupe une ou plusieurs fiches réseau, une plateforme \(Nintendo Switch, PlayStation 4, ou aucune pour une TV ou un téléphone\) et un planning\.$/,"groups one or more network devices, a platform (Nintendo Switch, PlayStation 4, or none for a TV or a phone) and a schedule."],
+ [/^Un $/,"An "],[/^regroupe une ou plusieurs fiches réseau, une plateforme \(Nintendo Switch, PlayStation 4, Family Link en lecture seule pour un téléphone, ou aucune\) et un planning\.$/,"groups one or more network devices, a platform (Nintendo Switch, PlayStation 4, Family Link read only for a phone, or none) and a schedule."],
  [/^Autorisé = temps (?:ajouté|additionnel) en cours ou planning ouvert$/,"Allowed = extra time running or schedule open"],[/^, appliqué à toutes ses fiches \(box\) et à sa plateforme\.$/,", applied to all its devices (box) and to its platform."],
  [/^ouvre jusqu'à une heure donnée \(même après minuit\), puis le planning reprend la main\.$/,"opens until a given time (even after midnight), then the schedule takes over again."],
  [/^La console est pilotée par son $/,"The console is driven by its "],[/^La PS4 est pilotée par son $/,"The PS4 is driven by its "],[/^équipement$/,"equipment"],
@@ -565,7 +612,7 @@ function deviceIcon(x){
 /* ---------- état ---------- */
 const KINDS=[["wifi","Wi-Fi",ICON.wifi],["eth","Ethernet",ICON.eth],["act","Temps",ICON.clock],["prof","Réglages",ICON.gear]];
 const UW=[["12h","½ journée"],["24h","1 jour"],["48h","2 jours"],["168h","1 semaine"]];
-const CONFS=[["prof","Plannings"],["eq","Équipements"],["box","Box"],["nin","Switch"],["ps4","PS4"],["log","Journal"]];
+const CONFS=[["prof","Plannings"],["eq","Équipements"],["box","Box"],["nin","Switch"],["ps4","PS4"],["fl","Family Link"],["log","Journal"]];
 const W=[["now","Maintenant"],["5","5 min"],["15","15 min"],["30","30 min"],["60","1 h"]];
 const DAYS=["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"],DAYS_L=["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"];
 let conf="prof",JSRC="all",JROUT=false,SET=null,ALLDEV=[],NLOGIN=null,sortBy="name",kind="wifi",win="15",uwin="24h",editing=false,editor=null,PROFILES=[],ACTIONS=[],ENF={mode:"off"},PS4CH=null,EQ=[],EQX=[],EQNEW=false;
@@ -636,9 +683,24 @@ function profileCtl(x){
    « +N » en temps d'horloge (s'ajoute au temps en cours, continue après minuit), puis retour au planning. */
 const tvTime=ts=>new Date(ts*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
 const eqOf=x=>EQ.find(e=>e.id===x.equipment);
+function flInfo(e){
+  const v=e.platform_view||{},f=[];
+  if(v.error)return {txt:[`Family Link : ${v.error}`],err:v.error};
+  if(v.locked==null)return {txt:[`Family Link : ${v.reason||"lecture Family Link…"}`],err:null};
+  f.push(`Family Link : ${v.locked?"verrouillé":"déverrouillé"}${v.reason?` (${v.reason})`:""}`);
+  if(v.bonus_until)f.push(`bonus jusqu'à ${tvTime(v.bonus_until)}`);
+  if(v.remaining_min!=null)f.push(`reste ${dur(v.remaining_min)} aujourd'hui`);else f.push("sans limite du jour");
+  if(v.used_min!=null)f.push(`écran ${dur(v.used_min)} aujourd'hui`);
+  if(v.bedtime_active&&v.reason!=="heure du coucher")f.push(`coucher actif (${v.bedtime})`);
+  return {txt:f,err:null};
+}
 function eqInfo(e){
   const info=[],v=e.platform_view;let err=null;
-  if(v){
+  if(v&&e.platform==="familylink"){
+    const r=flInfo(e);info.push(...r.txt);err=r.err;
+    info.push(e.timer_until?`temps additionnel, puis planning ${e.profile_name}`:`suit le planning ${e.profile_name}`);
+  }
+  else if(v){
     info.push(e.allowed?"jeu autorisé":"jeu bloqué");
     if(!v.configured){info.push(v.error||"à configurer");err=v.error}
     else if(v.error){info.push(`${e.platform_label} : ${v.error}`);err=v.error}
@@ -649,7 +711,7 @@ function eqInfo(e){
   }
   if(e.wifi_always_open)info.push("Wi-Fi toujours ouvert");
   if(!info.length)info.push(e.timer_until?`temps additionnel, puis planning ${e.profile_name}`:`suit le planning ${e.profile_name}`);
-  const title=err||(e.platform==="ps4"?"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":
+  const title=err||(e.platform==="familylink"?"Family Link en lecture seule : l'agent affiche l'état du téléphone sans rien changer chez Google ; le Wi-Fi suit le planning et le temps additionnel":e.platform==="ps4"?"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":
     e.platform==="nintendo"?"Contrôle parental Nintendo : sans limite quand l'équipement est autorisé, limite 0 sinon":"Temps additionnel : autorisé quel que soit le planning, puis retour automatique au planning");
   return `<span class="cinfo${err?" mismatch":""}" title="${esc(title)}">${esc(info.join(" · "))}</span>`;
 }
@@ -660,7 +722,7 @@ function eqCtl(x){
   const opts=[["",cur],...(t?[["plan",`Revenir au planning ${plan} maintenant`]]:[]),
     ...(EQX.length?EQX:[15,30,60,120,180]).map(m=>["+"+m,"+ "+dur(m)+(t?" (en plus)":" maintenant")])];
   const sel=`<select class="pselect cselect" data-kind="eq" data-eq="${e.id}" aria-label="Équipement : ajouter du temps ou revenir au planning">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
-  const tag=`<span class="tag eqtag" title="Équipement ${esc(e.name)} (${e.macs.length} fiche(s) réseau)">${e.platform==="none"?ICON.chip:ICON.game}<span data-notr>${esc(e.name)}</span></span>`;
+  const tag=`<span class="tag eqtag" title="Équipement ${esc(e.name)} (${e.macs.length} fiche(s) réseau)">${e.platform==="none"?ICON.chip:e.platform==="familylink"?ICON.phone:ICON.game}<span data-notr>${esc(e.name)}</span></span>`;
   return tag+sel+eqInfo(e);
 }
 function deviceCard(x,opts){
@@ -724,11 +786,12 @@ function eqTime(e,a){
     ? `<span class="mf bad" title="Temps additionnel donné manuellement sur la période">${ICON.plus}${dur(a.minutes)} ajouté${a.count>1?` · ${a.count}×`:""}</span>`
     : `<span class="mf ok" title="Aucun temps additionnel sur la période">${ICON.lock}aucun ajout</span>`;
   const v=e.platform_view,facts=[];
-  if(v&&v.played_min!=null&&!v.error)facts.push(`joué ${dur(v.played_min)} aujourd'hui`);
+  if(e.platform==="familylink"&&v)facts.push(...flInfo(e).txt.map(esc));
+  else if(v&&v.played_min!=null&&!v.error)facts.push(`joué ${dur(v.played_min)} aujourd'hui`);
   else if(v&&v.error)facts.push(esc(v.error));
   facts.push(e.timer_until?`temps additionnel jusqu'à ${tvTime(e.timer_until)}`:`planning ${esc(e.profile_name)}`);
   facts.push(addTxt);
-  return `<div class="card dev"><div class="avatar">${e.platform==="none"?ICON.chip:ICON.game}</div>
+  return `<div class="card dev"><div class="avatar">${e.platform==="none"?ICON.chip:e.platform==="familylink"?ICON.phone:ICON.game}</div>
     <div style="min-width:0"><b data-notr>${esc(e.name)}</b><div class="kind">${e.platform==="none"?"Équipement":esc(e.platform_label)}</div>
     <div class="facts">${facts.map(f=>`<span>${f}</span>`).join("")}</div></div><div></div></div>`;
 }
@@ -769,17 +832,18 @@ async function viewSettings(){
   if(conf==="box")return viewBoxSettings();
   if(conf==="ps4")return viewPs4Settings();
   if(conf==="eq")return viewEquipmentSettings();
+  if(conf==="fl")return viewFamilyLinkSettings();
   return viewNintendoSettings();
 }
 /* Journal : échanges de l'agent avec la box et Nintendo, réglages */
-const JSOURCES=[["all","Tout"],["box","Box"],["switch","Switch"],["ps4","PS4"],["equipment","Équipements"],["tv","TV"],["phone","Téléphones"],["agent","Agent"]];
+const JSOURCES=[["all","Tout"],["box","Box"],["switch","Switch"],["ps4","PS4"],["equipment","Équipements"],["familylink","Family Link"],["tv","TV"],["phone","Téléphones"],["agent","Agent"]];
 async function viewJournal(){
   const d=await getJSON("/api/journal?limit=300"+(JROUT?"&routine=1":""));
   const items=d.journal.filter(j=>JSRC==="all"||j.source===JSRC);
   $("sub").textContent=`Réglages · Journal · ${items.length} entrée(s)`;
   const day=ts=>{const t=new Date(ts*1000),n=new Date();return t.toDateString()===n.toDateString()?"":t.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"})+" "};
   const hms=ts=>new Date(ts*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-  const SRC={box:"Box",switch:"Switch",ps4:"PS4",equipment:"Équipement",tv:"TV",phone:"Téléphones",agent:"Agent"};
+  const SRC={box:"Box",switch:"Switch",ps4:"PS4",familylink:"Family Link",equipment:"Équipement",tv:"TV",phone:"Téléphones",agent:"Agent"};
   main.innerHTML=`<div class="toolbar"><div class="windows">${JSOURCES.map(([k,l])=>`<button class="chip" data-act="j-src" data-k="${k}" aria-pressed="${k===JSRC}">${l}</button>`).join("")}</div>
       <label class="switch" style="font-size:13px"><input type="checkbox" id="jrout" ${JROUT?"checked":""}> réécritures de routine (chaque minute)</label></div>
     <div class="card journal">${items.length?items.map(j=>`<div class="jrow ${j.level}"><span class="jdot ${j.level}"></span><div><span class="jsrc">${SRC[j.source]||esc(j.source)}</span><span class="msg">${esc(j.message)}</span><br><small>${day(j.ts)}${hms(j.ts)}</small></div></div>`).join(""):`<div class="empty">Rien dans le journal pour l'instant.</div>`}</div>`;
@@ -873,6 +937,61 @@ function viewPs4Settings(){
     </div>`;
   main.innerHTML=connCard+macCard;
 }
+/* Family Link (0.22) : lecture seule. La connexion Google se fait dans le service de connexion (NAS) :
+   l'agent la lance côté serveur (POST /api/auth/start avec la clé, qui reste sur le serveur) et la page
+   n'ouvre que l'écran noVNC du service ; elle ne reçoit jamais la clé. */
+/* Suivi de la connexion Google lancée par l'agent (le service est interrogé côté serveur, sans clé ici) */
+let FLAUTH=null,FLTIMER=null,FLBUSY=false;
+async function flPoll(n){
+  clearTimeout(FLTIMER);FLTIMER=null;if(conf!=="fl"||n>200||FLBUSY)return;   // 200 × 3 s = 10 min au plus (le serveur aussi)
+  FLBUSY=true;try{FLAUTH=await getJSON("/api/settings/familylink/auth")}catch(e){FLAUTH={error:e.message}}finally{FLBUSY=false}
+  const el=$("fl-auth");if(el)el.innerHTML=flAuthTxt();
+  const st=FLAUTH&&FLAUTH.login&&FLAUTH.login.status;
+  if(st&&!["completed","timeout","error","not_found"].includes(st))FLTIMER=setTimeout(()=>flPoll(n+1),3000);
+  else{FLTIMER=null;if(st==="completed")setTimeout(load,4000)}
+}
+function flAuthTxt(){
+  const a=FLAUTH;if(!a)return "";
+  const L={started:"connexion en cours dans le service",pending:"connexion en cours dans le service",in_progress:"connexion en cours dans le service",completed:"connexion terminée",timeout:"délai de connexion dépassé",error:"connexion en échec",not_found:"connexion introuvable"};
+  const parts=[];
+  if(a.login)parts.push(L[a.login.status]||esc(a.login.status||""));
+  if(a.cookies_exist!=null)parts.push(a.cookies_exist?"session Google présente dans le service":"aucune session Google dans le service de connexion");
+  if(a.error||(a.login&&a.login.error))parts.push(esc(a.error||a.login.error));
+  return parts.length?`Connexion : ${parts.join(" · ")}`:"";
+}
+function viewFamilyLinkSettings(){
+  const f=SET.familylink;
+  $("sub").textContent="Réglages · Family Link";
+  if(!f||!f.available){main.innerHTML=`<div class="notice warn">${ICON.info}<div>Le module Family Link n'est pas installé dans cette version de l'agent.</div></div>`;return}
+  const st=f.status||{},acc=st.account;
+  if(st.login_running&&!FLTIMER&&!FLBUSY)setTimeout(()=>flPoll(0),0);   // reprise du suivi après rechargement
+  const S={unconfigured:"non configurée",never:"jamais lue",ok:"connectée",expired:"expirée",error:"en échec"};
+  const cls=st.state==="ok"?"ok-txt":(st.state==="expired"||st.state==="error")?"bad-txt":"";
+  const detail=st.state==="ok"?`, dernier relevé ${ago(st.last_ok_ts)}`:st.error?` : ${esc(st.error)}`:"";
+  const kids=(st.children||[]).map(c=>`<li><b data-notr>${esc(c.name)}</b> : ${c.devices.length?c.devices.map(d=>`<span data-notr>${esc(d.name)}${d.model?" ("+esc(d.model)+")":""}</span>`).join(", "):"aucun appareil"}</li>`).join("");
+  main.innerHTML=`<div class="card set">
+      <h3>Session Google</h3>
+      <p>État : <b class="${cls}">${S[st.state]||esc(st.state||"")}</b>${detail}</p>
+      ${acc&&acc.email?`<p>Compte lu chez Google : <span class="mono" data-notr>${esc(acc.email)}${acc.role?" ("+esc(acc.role)+")":""}</span></p>`:""}
+      ${f.email?`<p>Compte parent prévu : <span class="mono" data-notr>${esc(f.email)}</span></p>`:""}
+      ${f.email&&acc&&acc.email&&f.email.toLowerCase()!==acc.email.toLowerCase()?`<div class="notice bad">${ICON.alert}<div>Le compte connecté chez Google n'est pas le compte parent prévu : se reconnecter avec le compte dédié.</div></div>`:""}
+      ${f.google_key_set?"":`<div class="notice warn">${ICON.info}<div>Lecture désactivée : clé Google de l'appli web Family Link absente (FAMILYLINK_GOOGLE_API_KEY dans le .env de la stack, voir le README).</div></div>`}
+      <p id="fl-auth">${flAuthTxt()}</p>
+      <div class="row"><button class="btn primary" data-act="s-fllogin">Se connecter à Google</button><button class="btn" data-act="s-flrefresh">Actualiser</button></div>
+      <p>« Se connecter à Google » demande au service de connexion (sur le NAS) d'ouvrir la connexion Google et affiche son écran (noVNC, mot de passe VNC du service) dans un nouvel onglet : s'y connecter avec le compte Google parent dédié. L'état ci-dessus se met à jour tout seul. Aucun mot de passe Google n'est saisi dans cette page.</p>
+      ${kids?`<p>Enfants et appareils lus chez Google :</p><ul>${kids}</ul>`:""}
+    </div>
+    <div class="card set">
+      <h3>Service de connexion ${srcTag(f.url_source)}</h3>
+      <div class="row">
+        <div class="field"><label for="s-flurl">Adresse du service</label><input type="url" id="s-flurl" value="${esc(f.url||"")}" placeholder="http://<nas>:8099"></div>
+        <div class="field"><label for="s-flkey">Clé d'API du service</label><input type="password" id="s-flkey" autocomplete="new-password" placeholder="${f.api_key_set?"définie : laisser vide pour la garder":"à renseigner"}"></div>
+        <div class="field"><label for="s-flmail">Email du compte parent (affichage)</label><input type="email" id="s-flmail" value="${esc(f.email||"")}" placeholder="parent@example.com"></div>
+      </div>
+      <div class="row"><button class="btn primary" data-act="s-flsave">Enregistrer</button>${f.api_key_set?`<button class="btn danger" data-act="s-flforget">Effacer la clé</button>`:""}</div>
+      <p>La clé n'est jamais réaffichée. Family Link est en <b>lecture seule</b> : l'agent lit l'état des téléphones (verrouillé, temps d'écran, coucher) toutes les 5 minutes, et à la demande quand la page est ouverte, et l'affiche sur leur carte, sans rien changer chez Google. Le Wi-Fi d'un téléphone suit toujours son planning et le temps additionnel.</p>
+    </div>`;
+}
 function viewEquipmentSettings(){
   const S=SET.equipment||[],plats=SET.platforms||[];
   $("sub").textContent="Réglages · Équipements";
@@ -885,6 +1004,12 @@ function viewEquipmentSettings(){
     const popts=PROFILES.map(p=>`<option value="${p.id}" ${p.id===e.profile_id?"selected":""}>${esc(p.name)}</option>`).join("");
     const fopts=plats.map(p=>`<option value="${p.id}" ${p.id===(e.platform||"none")?"selected":""}>${esc(p.label)}</option>`).join("");
     const v=e.platform_view;
+    const fls=((SET.familylink||{}).status||{}).children||[],fc=e.familylink||{};
+    const flo=[`<option value="">— choisir —</option>`,...fls.flatMap(c=>c.devices.map(d=>`<option data-notr value="${esc(c.id+"|"+d.id)}" ${fc.child_id===c.id&&fc.device_id===d.id?"selected":""}>${esc(c.name+" — "+d.name+(d.model?" ("+d.model+")":""))}</option>`))];
+    if(fc.device_id&&!fls.some(c=>c.id===fc.child_id&&c.devices.some(d=>d.id===fc.device_id)))
+      flo.push(`<option value="${esc(fc.child_id+"|"+fc.device_id)}" selected>(choix enregistré, non relu chez Google)</option>`);
+    const flBlock=`<div id="eq-fl-${id}" ${e.platform==="familylink"?"":"hidden"}><div class="row"><div class="field"><label for="eq-fldev-${id}">Enfant et appareil Family Link</label><select id="eq-fldev-${id}">${flo.join("")}</select></div></div>
+      <p>Family Link en lecture seule : la carte affiche l'état du téléphone (verrouillé, temps restant, coucher) ; rien n'est écrit chez Google. Cochez ci-dessus la ou les fiches réseau de ce même téléphone : Google ne donne pas son adresse MAC, la correspondance est manuelle.</p></div>`;
     const st=isNew?"":`<p>${e.allowed?"Autorisé":"Coupé"} : ${esc(e.reason)}${v&&v.error?` · <b class="bad-txt">${esc(v.error)}</b>`:""}</p>`;
     return `<div class="card set">
       <h3>${isNew?"Nouvel équipement":`<span data-notr>${esc(e.name)}</span>`}</h3>${st}
@@ -894,12 +1019,13 @@ function viewEquipmentSettings(){
       <p>Fiche(s) réseau de l'équipement (plusieurs possibles : Wi-Fi et dock d'une console, MAC aléatoire et MAC MLO d'un téléphone). Les appareils protégés et ceux d'un autre équipement ne sont pas proposés.</p>
       ${rows}
       <p id="eq-ps4warn-${id}" class="${e.platform==="ps4"?"bad-txt":""}">Plateforme PlayStation 4 : toutes les fiches de l'équipement gardent Internet en permanence (la console doit rester en ligne) ; n'y cochez que la console.</p>
-      <div class="row"><button class="btn primary" data-act="s-eqsave" data-id="${id}">Enregistrer</button>${isNew?`<button class="btn" data-act="s-eqcancel">Annuler</button>`:`<button class="btn danger" data-act="s-eqdel" data-id="${id}" data-driven="${e.platform!=="none"?1:""}">Supprimer</button>`}</div>
+      ${flBlock}
+      <div class="row"><button class="btn primary" data-act="s-eqsave" data-id="${id}">Enregistrer</button>${isNew?`<button class="btn" data-act="s-eqcancel">Annuler</button>`:`<button class="btn danger" data-act="s-eqdel" data-id="${id}" data-driven="${e.platform==="nintendo"||e.platform==="ps4"?1:""}">Supprimer</button>`}</div>
     </div>`;
   };
   const blank={id:0,name:"",platform:"none",profile_id:(PROFILES.find(p=>p.system===2)||{}).id,macs:[]};
   main.innerHTML=`<div class="toolbar"><h2>Équipements</h2><button class="btn primary" data-act="s-eqnew">${ICON.plus}Nouvel équipement</button></div>
-    <div class="notice info">${ICON.info}<div>Un <b>équipement</b> regroupe une ou plusieurs fiches réseau, une plateforme (Nintendo Switch, PlayStation 4, ou aucune pour une TV ou un téléphone) et un planning. <b>Autorisé = temps additionnel en cours ou planning ouvert</b>, appliqué à toutes ses fiches (box) et à sa plateforme. <b>+N</b> ouvre jusqu'à une heure donnée (même après minuit), puis le planning reprend la main.</div></div>`
+    <div class="notice info">${ICON.info}<div>Un <b>équipement</b> regroupe une ou plusieurs fiches réseau, une plateforme (Nintendo Switch, PlayStation 4, Family Link en lecture seule pour un téléphone, ou aucune) et un planning. <b>Autorisé = temps additionnel en cours ou planning ouvert</b>, appliqué à toutes ses fiches (box) et à sa plateforme. <b>+N</b> ouvre jusqu'à une heure donnée (même après minuit), puis le planning reprend la main.</div></div>`
     +(EQNEW?card(blank,true):"")
     +(S.length?S.map(e=>card(e,false)).join(""):`<div class="card empty">Aucun équipement.</div>`);
 }
@@ -914,11 +1040,21 @@ async function settingsAction(act,b){
   if(act==="s-eqnew"){EQNEW=true;editing=true;viewEquipmentSettings();return}
   if(act==="s-eqcancel"){EQNEW=false;editing=false;viewEquipmentSettings();return}
   if(act==="s-eqsave"){const id=+b.dataset.id,body={name:$("eq-name-"+id).value,platform:$("eq-plat-"+id).value,profile_id:Number($("eq-prof-"+id).value),macs:checked("eqmac-"+id)};
+    if(body.platform==="familylink"){const [c,d]=($("eq-fldev-"+id).value||"|").split("|");body.fl_child_id=c||null;body.fl_device_id=d||null}
     if(await go(id?"PUT":"POST",id?"/api/equipment/"+id:"/api/equipment",body,"Équipement enregistré")){EQNEW=false;editing=false;load()}return}
   if(act==="s-eqdel"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent=b.dataset.driven?"Confirmer : la console sera bloquée, puis l'équipement supprimé":"Confirmer la suppression";return}
     if(await go("DELETE","/api/equipment/"+b.dataset.id,null,"Équipement supprimé"))load();return}
   if(act==="s-nout"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent="Confirmer la déconnexion";return}
     if(await go("DELETE","/api/settings/nintendo",null,"Compte Nintendo déconnecté"))load();return}
+  if(act==="s-flsave"){if(await go("PUT","/api/settings/familylink",{url:$("s-flurl").value,api_key:$("s-flkey").value||null,email:$("s-flmail").value},"Réglages Family Link enregistrés"))load();return}
+  if(act==="s-flrefresh"){toast("Lecture de Family Link…");const r=await go("POST","/api/settings/familylink/refresh",{},"Family Link relu");
+    if(r){if(r.result&&r.result.skipped)toast("Déjà relu il y a moins de 30 s");viewFamilyLinkSettings()}return}
+  if(act==="s-fllogin"){const w=window.open("about:blank","_blank");   // ouvert au clic (bloqueur de fenêtres), adresse donnée ensuite
+    toast("Ouverture de la connexion Google…");
+    const r=await go("POST","/api/settings/familylink/login",{},"Connexion Google ouverte (noVNC) dans un nouvel onglet");
+    if(r&&r.result&&w){w.opener=null;w.location.href=r.result.novnc_url;flPoll(0)}else if(w)w.close();return}
+  if(act==="s-flforget"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent="Confirmer l'effacement de la clé";return}
+    if(await go("DELETE","/api/settings/familylink",null,"Clé effacée"))load();return}
   if(act==="s-p4connect"){toast("Connexion à PSN…");const r=await go("PUT","/api/settings/ps4/connect",{npsso:$("s-p4npsso").value},"PSN connecté");if(r){PS4CH=(r.result&&r.result.children)||null;if(r.result&&r.result.member)load();else viewPs4Settings()}return}
   if(act==="s-p4select"){const r=await go("PUT","/api/settings/ps4/select",{member_id:$("s-p4child").value},"Compte PS4 choisi");if(r){PS4CH=(r.result&&r.result.children)||PS4CH;load()}return}
   if(act==="s-p4out"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent="Confirmer la déconnexion";return}
@@ -992,7 +1128,7 @@ function startEdit(btn){
 main.addEventListener("focusin",e=>{if(e.target.classList.contains("pselect"))editing=true});
 main.addEventListener("focusout",e=>{if(e.target.classList.contains("pselect"))editing=false});
 main.addEventListener("change",async e=>{
-  if(e.target.id&&e.target.id.startsWith("eq-plat-")){const w=$("eq-ps4warn-"+e.target.id.slice(8));if(w)w.classList.toggle("bad-txt",e.target.value==="ps4");return}
+  if(e.target.id&&e.target.id.startsWith("eq-plat-")){const k=e.target.id.slice(8),w=$("eq-ps4warn-"+k),f=$("eq-fl-"+k);if(w)w.classList.toggle("bad-txt",e.target.value==="ps4");if(f)f.hidden=e.target.value!=="familylink";return}
   if(e.target.id==="jrout"){JROUT=e.target.checked;return viewJournal()}
   if(e.target.id==="pfree"&&editor){syncEditor();editor.always_free=e.target.checked;return viewProfiles()}
   if(editor&&e.target.closest(".range")){syncEditor();return viewProfiles()}

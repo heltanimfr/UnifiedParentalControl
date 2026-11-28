@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.21.0.
+Status: personal project, in daily use at home. Version 0.22.0.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -18,6 +18,7 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 - **Equipment** (0.21): one model for the Switch, the PS4, the TV and the children's phones. An equipment groups one or more network devices (e.g. a console's Wi-Fi and dock, a phone's random and MLO MACs), an optional platform driver and a profile. One rule: **allowed = extra time running OR profile open now**, applied to every MAC (box) and to the platform. "+15 min" to "+3 h" opens it until a clock time (added to the time running, goes on after midnight), then the profile takes over again; "back to planning" stops it at once. The old Blocked / Unblocked console modes are replaced by the profiles "No Internet" / "No restriction" or your own.
 - **Nintendo Switch** platform: allowed = no daily limit, blocked = limit 0 with suspension, through the Nintendo parental-control service (unofficial API, via [`pynintendoparental`](https://pypi.org/project/pynintendoparental/)).
 - **PlayStation 4** platform: allowed = daily limit `PS4_UNLOCK_MIN` (4 h), blocked = limit 0 + forced sign-out, per child PSN account through the Sony Family cloud service (unofficial API, via [`psnfamily`](https://pypi.org/project/psnfamily/)). Its Wi-Fi is never cut (it must stay online to get the block). The child must be signed in to PSN online; offline or local profiles cannot be controlled.
+- **Family Link** platform (0.22, **read only**): the card of a child's Android phone shows its Google Family Link state (locked or not and why, screen time left and used today, bedtime), read every 5 minutes with the web session of a dedicated parent Google account kept by a separate login service (the `familylink-auth` container of [HAFamilyLink](https://github.com/noiwid/HAFamilyLink), MIT; our own small client follows its API notes). Nothing is written to Google; the phone's Wi-Fi follows its profile and extra time. Set `FAMILYLINK_URL` / `FAMILYLINK_API_KEY` (or Settings → Family Link) and `FAMILYLINK_GOOGLE_API_KEY`; the phone's MAC(s) are matched to the Family Link device by hand.
 - Platform writes only on state changes, "blocked" re-asserted when the platform reads otherwise; when a platform is down or its state unknown, nothing is written to it, the Wi-Fi still follows the profile and the error shows on the card.
 - **French / English** page: flag at the top right, language detected from the browser and remembered.
 - **Usage view**: connection time per device (half a day to one week), Wi-Fi traffic when available (about 24 h), real play time and extra time granted per equipment.
@@ -54,9 +55,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.21.0 .
+docker build -t pchome-agent:0.22.0 .
 # if you build on another machine:
-docker save pchome-agent:0.21.0 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.22.0 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:
@@ -85,6 +86,8 @@ Values in `.env` are **starting values**. The box, enforcement mode, protected d
 | `NINTENDO_SESSION_TOKEN` | Nintendo session token, obtained with `docker exec -it pchome-agent python -m pchome_agent.nintendo_login` |
 | `NINTENDO_MAC`, `NINTENDO_DEVICE_ID` | Console MAC(s), only used once to create the Switch equipment at the first start of 0.21 (then edited in Settings → Equipment); device id only if the account has several consoles |
 | `PS4_MAC`, `PS4_UNLOCK_MIN` | Console MAC(s), same as `NINTENDO_MAC`; daily limit when the PS4 is allowed (minutes, default 240). The Sony account is linked in Settings → PS4 |
+| `FAMILYLINK_URL`, `FAMILYLINK_API_KEY` | Family Link login service (e.g. `http://<server>:8099`) and its API key (secret); also set in Settings → Family Link, where the key is never shown again. The key stays on the server: « Sign in to Google » makes the agent call the service's `/api/auth/start`, the page only opens its noVNC screen (port 6080, always `http://` on the service's host: a service put behind https still gets an http noVNC link). Starting the sign-in is refused while the page is open without `AUTH_PASSWORD` or `APP_TOKEN` |
+| `FAMILYLINK_GOOGLE_API_KEY` | Public key of the Family Link web app, sent by every browser as the `X-Goog-Api-Key` header of the calls to `kidsmanagement-pa.clients6.google.com` (see the browser's developer tools on familylink.google.com, or HAFamilyLink's `client/api.py`). Not stored in this repository; empty = Family Link reading disabled |
 | `PCHOME_PORT` | Page port (default 8091) |
 | `PUID`, `PGID` | Owner of the `data/` folder |
 | `TIMEZONE` | Default `Europe/Paris` |

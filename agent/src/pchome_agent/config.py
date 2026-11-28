@@ -41,6 +41,9 @@ class Config:
     nintendo_device_id: str | None = None       # NINTENDO_DEVICE_ID: only needed with several consoles
     ps4_macs: frozenset[str] = frozenset()      # PS4_MAC: the console's MAC(s), only to show the controls on its card
     ps4_unlock_min: int = 240                   # PS4_UNLOCK_MIN: daily limit (minutes) for « Débloquer » (default 4 h)
+    familylink_url: str | None = None           # FAMILYLINK_URL: login service of Family Link (http://<nas>:8099)
+    familylink_api_key: str | None = None       # FAMILYLINK_API_KEY: its API key (secret, the page can set it too)
+    familylink_google_api_key: str | None = None  # FAMILYLINK_GOOGLE_API_KEY: public key of the Family Link web app
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -69,6 +72,9 @@ class Config:
             nintendo_device_id=(e.get("NINTENDO_DEVICE_ID") or "").strip() or None,
             ps4_macs=frozenset(m.strip().lower() for m in e.get("PS4_MAC", "").split(",") if m.strip()),
             ps4_unlock_min=int(e.get("PS4_UNLOCK_MIN", "240")),
+            familylink_url=(e.get("FAMILYLINK_URL") or "").strip().rstrip("/") or None,
+            familylink_api_key=(e.get("FAMILYLINK_API_KEY") or "").strip() or None,
+            familylink_google_api_key=(e.get("FAMILYLINK_GOOGLE_API_KEY") or "").strip() or None,
         )
 
     def bbox_password(self) -> str:

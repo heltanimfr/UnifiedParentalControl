@@ -1,7 +1,8 @@
 """Settings editable from the page, saved in the database, applied without restart.
 
 A value saved from the page overrides the environment (.env of the stack); the environment
-stays the starting value. Secrets (box password, Nintendo token) are never sent back to the page.
+stays the starting value. Secrets (box password, Nintendo token, PSN tokens, Family Link service
+key) are never sent back to the page.
 """
 from __future__ import annotations
 
@@ -11,19 +12,21 @@ import logging
 import re
 import threading
 import time
+import urllib.parse
 from datetime import datetime
 from typing import Any
 
 from .bbox.client import BboxClient
 from .enforcer import MODES
-from .equipment import (DRIVEN, EVENT_SOURCE, EXTRA_CHOICES, PHASE2_PLATFORMS, PLATFORM_LABEL, PLATFORMS,
+from .equipment import (DRIVEN, EVENT_SOURCE, EXTRA_CHOICES, PLATFORM_LABEL, PLATFORMS, READ_ONLY,
                         Decision, decide, new_timer, state_word)
 from .store.migrate import migrate_to_equipment
 
 log = logging.getLogger(__name__)
 
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
-SECRETS = ("bbox_password", "nintendo_session_token", "ps4_psn_tokens")
+SECRETS = ("bbox_password", "nintendo_session_token", "ps4_psn_tokens", "familylink_api_key")
+FL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")      # Google ids of a child or of a device
 NINTENDO_FRESH_S = 300        # older Nintendo data: state unknown, nothing written to Nintendo
 PS4_FRESH_S = 1800            # PSN is read every 15 min: older than two rounds = state unknown
 # Internet stays open while a console command waits for the console (Nintendo applies a change
@@ -63,10 +66,13 @@ def parse_macs(value: Any) -> list[str]:
 
 
 class Runtime:
-    def __init__(self, cfg, store, client: BboxClient, ctx, enforcer, nintendo, ps4=None) -> None:
+    def __init__(self, cfg, store, client: BboxClient, ctx, enforcer, nintendo, ps4=None, familylink=None) -> None:
         self.cfg, self.store, self.client, self.ctx = cfg, store, client, ctx
-        self.enforcer, self.nintendo, self.ps4 = enforcer, nintendo, ps4
+        self.enforcer, self.nintendo, self.ps4, self.familylink = enforcer, nintendo, ps4, familylink
         self._env = {
+            "familylink_url": getattr(cfg, "familylink_url", None) or "",
+            "familylink_api_key": getattr(cfg, "familylink_api_key", None) or "",
+            "familylink_email": "",
             "bbox_ip": cfg.bbox_ip or "",
             "enforce": cfg.enforce,
             "protected_macs": ",".join(sorted(cfg.protected_macs)),
@@ -95,6 +101,8 @@ class Runtime:
             ps4.member_get = self.ps4_member
             ps4.member_set = self.save_ps4_member
             ps4.on_event = lambda level, msg: store.record_event("ps4", level, msg)
+        if familylink is not None:                # read only: state changes of the reading are journaled
+            familylink.on_event = lambda level, msg: store.record_event("familylink", level, msg)
 
     # -- reading -------------------------------------------------------------
     def _get(self, key: str) -> tuple[str, str]:
@@ -283,7 +291,37 @@ class Runtime:
             if fail and not pv.get("error"):
                 pv["error"] = f"écriture refusée : {fail['msg']}"
             out["platform_view"] = pv
+        elif eq["platform"] == "familylink":
+            out["familylink"] = {"child_id": eq.get("fl_child_id"), "device_id": eq.get("fl_device_id")}
+            out["platform_view"] = self.familylink_view(eq)
         return out
+
+    def familylink_view(self, eq: dict[str, Any]) -> dict[str, Any]:
+        """Family Link state of the equipment's device, read only (nothing is written to Google)."""
+        if self.familylink is None:
+            return {"configured": False, "healthy": False, "read_only": True,
+                    "error": "module Family Link absent de cette image"}
+        return self.familylink.device(eq.get("fl_child_id"), eq.get("fl_device_id"))
+
+    def familylink_wanted(self) -> None:
+        """The page is open (it reads the equipment): Family Link read again, at most every 2 min."""
+        if self.familylink is not None and any(e["platform"] == "familylink" for e in self.store.equipments()):
+            self.familylink.wanted()
+
+    def _familylink_ids(self, body: dict[str, Any], eid: int) -> tuple[str, str]:
+        child, device = body.get("fl_child_id"), body.get("fl_device_id")
+        if not (isinstance(child, str) and FL_ID_RE.match(child) and isinstance(device, str)
+                and FL_ID_RE.match(device)):
+            raise ValueError("Family Link : choisir l'enfant et l'appareil (Réglages → Family Link d'abord)")
+        st = self.familylink.status() if self.familylink is not None else None
+        if st and st["children"]:                  # lists read from Google: the choice must be one of them
+            kid = next((c for c in st["children"] if c["id"] == child), None)
+            if kid is None or not any(d["id"] == device for d in kid["devices"]):
+                raise ValueError("Family Link : enfant ou appareil inconnu chez Google")
+        if any(e["platform"] == "familylink" and e.get("fl_device_id") == device and e["id"] != eid
+               for e in self.store.equipments()):
+            raise ValueError("Family Link : cet appareil est déjà dans un autre équipement")
+        return child, device
 
     def equipment_status(self) -> list[dict[str, Any]]:
         now = time.time()
@@ -311,13 +349,12 @@ class Runtime:
             raise ValueError("nom de l'équipement : de 1 à 30 caractères")
         name = name.strip()
         platform = body.get("platform") or "none"
-        if platform in PHASE2_PLATFORMS:
-            raise ValueError("Family Link : prévu pour une prochaine version")
         if platform not in PLATFORMS:
             raise ValueError(f"plateforme attendue : {', '.join(PLATFORMS)}")
         pid = self._check_profile(body.get("profile_id"))
         macs = parse_macs(body.get("macs", []))
         cur = self._need_equipment(eid) if eid else None
+        fl = self._familylink_ids(body, eid) if platform == "familylink" else (None, None)
         prot = [m for m in macs if m in self.enforcer.protected]
         if prot:
             raise ValueError(f"appareil protégé, toujours « Pas de restriction » : {', '.join(prot)}")
@@ -328,7 +365,7 @@ class Runtime:
         if platform in DRIVEN and any(e["platform"] == platform and e["id"] != eid for e in self.store.equipments()):
             raise ValueError(f"un seul équipement {PLATFORM_LABEL[platform]} (une seule console pilotée)")
         with self._lock:
-            new_id = self.store.save_equipment(eid or 0, name, platform, pid, macs)
+            new_id = self.store.save_equipment(eid or 0, name, platform, pid, macs, fl)
             # saving re-applies: the platform state is written again at the next round
             self.store.set_equipment(new_id, platform_state=None)
             self._gen[new_id] = self._gen.get(new_id, 0) + 1
@@ -564,6 +601,7 @@ class Runtime:
         self._apply_protected(parse_macs(self.get("protected_macs")))
         self._apply_nintendo()
         self._apply_ps4()
+        self._apply_familylink()
 
     def _apply_enforce(self, mode: str) -> None:
         self.enforcer.mode = mode if mode in MODES else "off"
@@ -579,6 +617,11 @@ class Runtime:
     def _apply_ps4(self) -> None:
         if self.ps4 is not None:
             self.ps4.apply()
+
+    def _apply_familylink(self) -> None:
+        if self.familylink is not None:
+            self.familylink.apply(self.get("familylink_url") or None, self.get("familylink_api_key") or None,
+                                  getattr(self.cfg, "familylink_google_api_key", None))
 
     # -- page ----------------------------------------------------------------
     def public(self) -> dict[str, Any]:
@@ -601,8 +644,15 @@ class Runtime:
                     "unlock_min": self.cfg.ps4_unlock_min,
                     "status": self.ps4.status() if self.ps4 is not None else None,
                     "available": self.ps4 is not None},
+            "familylink": {"available": self.familylink is not None,
+                           "url": self.get("familylink_url"), "url_source": src("familylink_url"),
+                           "api_key_set": bool(self.get("familylink_api_key")),
+                           "api_key_source": src("familylink_api_key"),
+                           "google_key_set": bool(getattr(self.cfg, "familylink_google_api_key", None)),
+                           "email": self.get("familylink_email"),
+                           "status": self.familylink.status() if self.familylink is not None else None},
             "equipment": self.equipment_status(),
-            "platforms": [{"id": p, "label": PLATFORM_LABEL[p]} for p in PLATFORMS],
+            "platforms": [{"id": p, "label": PLATFORM_LABEL[p], "read_only": p in READ_ONLY} for p in PLATFORMS],
             "extra_choices": list(EXTRA_CHOICES),
         }
 
@@ -721,6 +771,67 @@ class Runtime:
         log.info("settings: Nintendo account connected (%d console(s))", len(consoles))
         self.store.record_event("agent", "ok", f"réglages : compte Nintendo connecté ({len(consoles)} console(s))")
         return consoles
+
+    # -- Family Link (read only) ---------------------------------------------------
+    def update_familylink(self, url: Any, api_key: Any, email: Any) -> None:
+        """Address of the login service, its API key (empty = keep) and the parent account's email
+        (display only). No Google password here: the parent signs in on the service's own page."""
+        if not isinstance(url, str) or not isinstance(api_key, (str, type(None))) \
+                or not isinstance(email, (str, type(None))):
+            raise ValueError("Family Link : adresse, clé et email en texte")
+        url = url.strip().rstrip("/")
+        if url:
+            u = urllib.parse.urlsplit(url)
+            if (u.scheme not in ("http", "https") or not u.hostname or u.query or u.fragment or len(url) > 200
+                    or u.username is not None or u.password is not None or u.path not in ("", "/")):
+                raise ValueError("Family Link : adresse du service attendue, ex. http://<nas>:8099")
+        key = (api_key or "").strip()
+        if url and url != self.get("familylink_url") and self.get("familylink_api_key") and not key:
+            # the saved key is never sent to another address than the one it was entered for
+            raise ValueError("Family Link : nouvelle adresse du service, ressaisir la clé d'API")
+        if key and (len(key) > 200 or any(c.isspace() or not c.isprintable() for c in key)):
+            raise ValueError("Family Link : clé d'API invalide")
+        email = (email or "").strip()
+        if email and (len(email) > 100 or "@" not in email or any(c.isspace() for c in email)):
+            raise ValueError("Family Link : adresse email invalide")
+        values: dict[str, str | None] = {"familylink_url": url, "familylink_email": email}
+        if key:
+            values["familylink_api_key"] = key
+        self.store.set_settings(values)
+        self._apply_familylink()
+        log.info("settings: Family Link service %s, key %s", "set" if url else "cleared",
+                 "changed" if key else "kept")
+        self.store.record_event("familylink", "info", f"réglages : Family Link enregistré (service "
+                                f"{url or 'non renseigné'}, clé {'changée' if key else 'inchangée'})")
+
+    def familylink_login_start(self) -> dict[str, str]:
+        """« Se connecter à Google »: the agent (server side, with the key) asks the login service
+        to open the Google sign-in; the page only gets the noVNC address. The key never goes to
+        the browser."""
+        if self.familylink is None:
+            raise ValueError("module Family Link absent de cette image")
+        if not self.familylink.configured:
+            raise ValueError(f"Family Link : {self.familylink.missing}")
+        return self.familylink.start_auth()
+
+    def familylink_auth_status(self) -> dict[str, Any]:
+        if self.familylink is None:
+            raise ValueError("module Family Link absent de cette image")
+        return self.familylink.auth_status()
+
+    def familylink_refresh(self) -> dict[str, Any]:
+        if self.familylink is None:
+            raise ValueError("module Family Link absent de cette image")
+        if not self.familylink.configured:
+            raise ValueError(f"Family Link : {self.familylink.missing}")
+        return self.familylink.refresh()
+
+    def familylink_forget(self) -> None:
+        """Forgets the service key (the equipment keep their child and device)."""
+        self.store.set_settings({"familylink_api_key": ""})
+        self._apply_familylink()
+        log.info("settings: Family Link key forgotten")
+        self.store.record_event("familylink", "info", "réglages : clé du service Family Link effacée")
 
     def nintendo_logout(self) -> None:
         self.store.set_settings({"nintendo_session_token": "", "nintendo_consoles": None, "nintendo_device_id": ""})
