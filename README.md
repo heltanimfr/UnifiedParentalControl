@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.20.1.
+Status: personal project, in daily use at home. Version 0.21.0.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -15,13 +15,12 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 - **Devices**: inventory of Wi-Fi and Ethernet devices seen by the box, live throughput and volumes (Wi-Fi), nicknames.
 - **Time profiles**: allowed time ranges per weekday, assigned to devices. The agent is the single source of truth and rewrites the box's access schedule. When enforcement is on, a device with no profile gets no Internet.
 - **Protected devices**: MAC addresses that are never cut (your laptop, the NAS).
-- **Nintendo Switch**: Blocked / Unblocked / +15 min to +3 h, through the Nintendo parental-control service (unofficial API, via [`pynintendoparental`](https://pypi.org/project/pynintendoparental/)). Back to Blocked when extra time ends and at midnight.
-- **PlayStation 4**: Block / Unblock / +N minutes per child PSN account, through the Sony Family cloud service (unofficial API, via [`psnfamily`](https://pypi.org/project/psnfamily/)). The child must be signed in to PSN online; offline or local profiles cannot be controlled.
-- **TV**: devices set as the TV follow their own profile; +30 min to +3 h opens Internet regardless of the profile, then back to it automatically, or at once with "back to planning".
-- **Children's phones**: same as the TV, with one timer per phone (+30 min, +1 h, +2 h), each phone keeping its own profile.
-- **Stop added time** on the Switch and the PS4 while a +N is running.
+- **Equipment** (0.21): one model for the Switch, the PS4, the TV and the children's phones. An equipment groups one or more network devices (e.g. a console's Wi-Fi and dock, a phone's random and MLO MACs), an optional platform driver and a profile. One rule: **allowed = extra time running OR profile open now**, applied to every MAC (box) and to the platform. "+15 min" to "+3 h" opens it until a clock time (added to the time running, goes on after midnight), then the profile takes over again; "back to planning" stops it at once. The old Blocked / Unblocked console modes are replaced by the profiles "No Internet" / "No restriction" or your own.
+- **Nintendo Switch** platform: allowed = no daily limit, blocked = limit 0 with suspension, through the Nintendo parental-control service (unofficial API, via [`pynintendoparental`](https://pypi.org/project/pynintendoparental/)).
+- **PlayStation 4** platform: allowed = daily limit `PS4_UNLOCK_MIN` (4 h), blocked = limit 0 + forced sign-out, per child PSN account through the Sony Family cloud service (unofficial API, via [`psnfamily`](https://pypi.org/project/psnfamily/)). Its Wi-Fi is never cut (it must stay online to get the block). The child must be signed in to PSN online; offline or local profiles cannot be controlled.
+- Platform writes only on state changes, "blocked" re-asserted when the platform reads otherwise; when a platform is down or its state unknown, nothing is written to it, the Wi-Fi still follows the profile and the error shows on the card.
 - **French / English** page: flag at the top right, language detected from the browser and remembered.
-- **Usage view**: connection time per device (half a day to one week), Wi-Fi traffic when available (about 24 h), real play time and extra time granted on consoles.
+- **Usage view**: connection time per device (half a day to one week), Wi-Fi traffic when available (about 24 h), real play time and extra time granted per equipment.
 - **Journal**: logins, changes and enforcement actions.
 - The core agent uses the Python standard library only; console integrations are optional extras.
 
@@ -34,6 +33,8 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 | `off` (default) | Computes what should be allowed, writes nothing |
 | `dry` | Logs the writes it would make, writes nothing |
 | `on` | Recomputes every 30 s and rewrites the box schedule every 60 s |
+
+`ENFORCE` also governs the writes to the consoles' platforms (Nintendo, Sony) since 0.21: `off` writes nothing to them, `dry` logs what it would write, `on` writes. A test or demo instance started on a copy of the real database therefore never drives the real consoles unless it is set to `on`.
 
 Before switching to `on`, set the box's parental schedule **once** to "everything off" (a 00:00-24:00 rule every day). As a safeguard, the agent writes nothing if it finds the box schedule in any other state. Run only one agent with `ENFORCE=on`.
 
@@ -53,9 +54,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.20.1 .
+docker build -t pchome-agent:0.21.0 .
 # if you build on another machine:
-docker save pchome-agent:0.20.1 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.21.0 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:
@@ -82,11 +83,21 @@ Values in `.env` are **starting values**. The box, enforcement mode, protected d
 | `AUTH_USER`, `AUTH_PASSWORD` | Page login. With `AUTH_PASSWORD`, fixed password (user defaults to `parent`). With `AUTH_USER` only, the password is the date of the day (`DDMMYYYY`). With neither, the page is open to the whole LAN. Changing the password signs out existing sessions |
 | `APP_TOKEN` | Optional bearer token for API clients |
 | `NINTENDO_SESSION_TOKEN` | Nintendo session token, obtained with `docker exec -it pchome-agent python -m pchome_agent.nintendo_login` |
-| `NINTENDO_MAC`, `NINTENDO_DEVICE_ID` | Console MAC(s); device id only if the account has several consoles |
-| `PS4_MAC`, `PS4_UNLOCK_MIN` | Console MAC(s), and the daily limit set by Unblock (minutes, default 240). The Sony account is linked in Settings → PlayStation |
+| `NINTENDO_MAC`, `NINTENDO_DEVICE_ID` | Console MAC(s), only used once to create the Switch equipment at the first start of 0.21 (then edited in Settings → Equipment); device id only if the account has several consoles |
+| `PS4_MAC`, `PS4_UNLOCK_MIN` | Console MAC(s), same as `NINTENDO_MAC`; daily limit when the PS4 is allowed (minutes, default 240). The Sony account is linked in Settings → PS4 |
 | `PCHOME_PORT` | Page port (default 8091) |
 | `PUID`, `PGID` | Owner of the `data/` folder |
 | `TIMEZONE` | Default `Europe/Paris` |
+
+## Rolling back from 0.21 to 0.20.1
+
+0.21 migrates the database once at start-up (equipment tables, keys `equipment_schema` and `equipment_legacy`); it keeps every 0.20 setting untouched, so 0.20.1 still runs on the migrated database. What changed under 0.21 is **lost** on the way back: the equipment and their profiles, extra time granted in 0.21, grouped MACs, and the state written to the consoles. To roll back:
+
+1. Back up the database (`pchome.sqlite`), then deploy the 0.20.1 image (`PCHOME_VERSION=0.20.1`).
+2. On the Switch and PS4 cards, choose **Bloquer** (or **Débloquer**) again: 0.20 finds its last 0.20 mode, which may not match what 0.21 wrote to Nintendo or Sony.
+3. Check **Réglages → TV** and **Téléphones**: they show their 0.20 values.
+
+Going forward again to 0.21 after a rollback: 0.21 remembers the state it last wrote to each console, not what 0.20.1 wrote meanwhile. Open **Réglages → Équipements** and save the Switch and PS4 equipment once (or give and cancel a +N): their state is then written again. Going forward again to 0.21 does not migrate twice: the equipment saved in 0.21 are found as they were, and changes made meanwhile in 0.20.1 (TV, phones, console modes) are not carried over.
 
 ## Run locally (no Docker)
 

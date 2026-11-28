@@ -6,11 +6,12 @@ calls it through run_coroutine_threadsafe.
 
 Settings sent to Nintendo reach the console only when the console is online.
 
-Modes (chosen in the page, saved by the agent): blocked (daily limit 0), unlocked (no limit),
-extra (« +N »: daily limit = already played + N, i.e. N minutes from now). When the added time
-is used up, or at midnight, the agent sets the console back to blocked. « +N » uses the daily
-limit and not Nintendo's extra playing time: on 2026-11-14 extra time accepted by Nintendo was
-not fetched by the console (and blocked other changes with 409), while limit changes were.
+Since 0.21 the console is an equipment (equipment.py): the agent computes allowed / blocked
+from its planning and timer and writes it here only when it changes (set_allowed): allowed =
+no daily limit, blocked = daily limit 0 with suspension. The « +N » is the equipment's timer
+(clock time), no longer a daily limit (play time). Nintendo's extra playing time is not used:
+on 2026-11-14 extra time accepted by Nintendo was not fetched by the console (and blocked other
+changes with 409), while limit changes were.
 """
 from __future__ import annotations
 
@@ -18,17 +19,11 @@ import asyncio
 import logging
 import threading
 import time
-from datetime import datetime
 from typing import Any, Callable
-from zoneinfo import ZoneInfo
 
 log = logging.getLogger(__name__)
 
-# Daily limits (minutes): 0 = blocked, None = no limit. « +N » offered: N minutes of play from now.
-LIMIT_CHOICES = (0, 30, 60, 120, 180)
-EXTRA_CHOICES = (15, 30, 60, 120, 180)
 MAX_LIMIT_MIN = 360          # library bound (validate_max_daily_playtime)
-MODES = ("blocked", "unlocked", "extra")
 CALL_TIMEOUT_S = 60          # extra playing time changes poll Nintendo for a few seconds
 PENDING_REFRESH_S = 10       # Nintendo re-read pace while a command waits for the console
 CONSOLE_WAIT_S = 600         # a command not fetched by the console after this is reported "no answer"
@@ -79,13 +74,8 @@ class NintendoService:
 
     def __init__(self, session_token: str, device_id: str | None = None, timezone: str = "Europe/Paris",
                  refresh_s: float = 60.0, loop: asyncio.AbstractEventLoop | None = None,
-                 mode_get: Callable[[], dict | None] | None = None,
-                 mode_set: Callable[[dict], None] | None = None,
                  on_event: Callable[[str, str], None] | None = None) -> None:
         self._event = on_event or (lambda level, msg: None)      # journal of the page (level, message)
-        self._mode_mem: dict | None = None
-        self._mode_get = mode_get or (lambda: self._mode_mem)
-        self._mode_set = mode_set or (lambda m: setattr(self, "_mode_mem", m))
         self._token = session_token
         self._want_id = device_id
         self._tz = timezone
@@ -101,6 +91,7 @@ class NintendoService:
         self.last_ok_ts: float | None = None
         self._state: dict[str, Any] | None = None
         self.command: dict[str, Any] | None = None
+        self._last_fail: tuple[str, str | None] | None = None   # (label, error): one journal line per error
         self._wakeup: asyncio.Event | None = None
 
     # lifecycle -----------------------------------------------------------
@@ -125,19 +116,7 @@ class NintendoService:
         with self._lock:
             return {"configured": True, "console": dict(self._state) if self._state else None,
                     "last_ok_ts": self.last_ok_ts, "last_error": self.last_error,
-                    "command": dict(self.command) if self.command else None,
-                    "mode": (self._mode_get() or {}).get("mode"),
-                    "choices": list(LIMIT_CHOICES), "extra_choices": list(EXTRA_CHOICES)}
-
-    def _today(self) -> str:
-        return datetime.now(ZoneInfo(self._tz)).date().isoformat()
-
-    def _save_mode(self, mode: str) -> None:
-        self._mode_set({"mode": mode, "day": self._today(), "ts": time.time()})
-        log.info("nintendo: console mode %s", mode)
-        self._event("info", "mode de la console : " + {"blocked": "bloquée (Internet coupé)",
-                                                        "unlocked": "débloquée (Internet suit le planning)",
-                                                        "extra": "temps ajouté (Internet ouvert jusqu'à la fin)"}[mode])
+                    "command": dict(self.command) if self.command else None}
 
     @property
     def waiting(self) -> bool:
@@ -157,7 +136,10 @@ class NintendoService:
             c = self.command
             if c and c["status"] in WAITING:
                 raise NintendoBusy(f"« {c['label']} » attend encore la console : attendre, ou « Annuler l'attente »")
-            self._event("info", f"« {label} » : envoi à Nintendo")
+            if self._last_fail and self._last_fail[0] == label:      # same command retried after a refusal
+                log.info("nintendo: « %s » sent again", label)
+            else:
+                self._event("info", f"« {label} » : envoi à Nintendo")
             self.command = {"label": label, "kind": kind, "status": "sending", "sent_ts": time.time(),
                             "accepted_ts": None, "done_ts": None, "error": None, "extra_before": None,
                             "nudges": 0, "nudge_ts": None}
@@ -169,36 +151,30 @@ class NintendoService:
             label = self.command["label"]
             if ok:
                 self.command.update(status="accepted", accepted_ts=time.time())
+                self._last_fail = None
                 self._event("ok", f"« {label} » accepté par Nintendo, en attente de la console")
             else:
                 self.command.update(status="refused", error=error, done_ts=time.time())
-                self._event("error", f"« {label} » refusé : {error}")
+                if self._last_fail == (label, error):
+                    log.warning("nintendo: « %s » refused again: %s", label, error)
+                else:
+                    self._event("error", f"« {label} » refusé : {error}")
+                self._last_fail = (label, error)
 
     def set_limit(self, minutes: int | None) -> dict[str, Any]:
         """minutes: 0 = blocked, 1..360 = daily limit, None = no limit."""
         if minutes is not None and not (isinstance(minutes, int) and 0 <= minutes <= MAX_LIMIT_MIN):
             raise ValueError(f"minutes must be null or an integer between 0 and {MAX_LIMIT_MIN}")
         label = "Bloquer" if minutes == 0 else "Débloquer" if minutes is None else f"Limite {minutes} min"
-        mode = "blocked" if minutes == 0 else "unlocked" if minutes is None else None
         self._begin(label, "limit")
-        return self._call(self._apply_limit(minutes), mode)
+        return self._call(self._apply_limit(minutes))
 
-    def end_extra(self) -> dict[str, Any]:
-        """« Arrêter le temps ajouté » : what the end of the « +N » does, now (back to blocked)."""
-        if (self._mode_get() or {}).get("mode") != "extra":
-            raise ValueError("aucun temps ajouté en cours sur la Switch")
-        self._event("info", "temps ajouté arrêté depuis la page : retour à « bloquée »")
-        return self.set_limit(0)
-
-    def add_time(self, minutes: int) -> dict[str, Any]:
-        """Gives `minutes` of play from now (daily limit = played + minutes); back to blocked when used up."""
-        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= MAX_LIMIT_MIN:
-            raise ValueError(f"minutes must be an integer between 1 and {MAX_LIMIT_MIN}")
-        self._begin(f"+{minutes} min", "limit")
-        return self._call(self._add_time(minutes), "extra")
+    def set_allowed(self, allowed: bool) -> dict[str, Any]:
+        """The equipment's state: allowed = no daily limit, blocked = limit 0 + suspension."""
+        return self.set_limit(None if allowed else 0)
 
     # asyncio side --------------------------------------------------------
-    def _call(self, coro, mode: str | None = None) -> dict[str, Any]:
+    def _call(self, coro) -> dict[str, Any]:
         fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
         try:
             fut.result(timeout=CALL_TIMEOUT_S)
@@ -214,8 +190,6 @@ class NintendoService:
             self._end(False, msg)
             raise NintendoError(msg) from e
         self._end(True)
-        if mode:
-            self._save_mode(mode)
         self._kick()
         return self.status()
 
@@ -278,29 +252,6 @@ class NintendoService:
             self.last_error = None
         self._track(dev, snap)
         await self._maybe_nudge(dev)
-        await self._maybe_close(snap)
-
-    async def _maybe_close(self, snap: dict[str, Any]) -> None:
-        """« +N » used up, or a new day: back to blocked (« après, tout est fermé »)."""
-        m = self._mode_get() or {}
-        if m.get("mode") != "extra" or self.waiting:
-            return
-        new_day = m.get("day") != self._today()
-        if not new_day and snap.get("remaining_min") != 0:
-            return
-        label = "Fin du temps ajouté" + (" (minuit)" if new_day else "")
-        try:
-            self._begin(label, "limit")
-        except NintendoBusy:
-            return
-        try:
-            await self._apply_limit(0)
-        except Exception as e:                      # retried at the next round
-            log.warning("nintendo: « %s » refused: %s", label, e)
-            self._end(False, str(e) or e.__class__.__name__)
-            return
-        self._end(True)
-        self._save_mode("blocked")
 
     async def _maybe_nudge(self, dev: Any) -> None:
         """Sends the saved play timer settings again, unchanged, while the console has not fetched a command."""
@@ -342,19 +293,6 @@ class NintendoService:
                 pass
             self._wakeup.clear()
 
-    async def _add_time(self, minutes: int) -> None:
-        if self._parental is None:
-            await self._connect()
-        await self._parental.update()                 # fresh played time before computing
-        dev = self._device()
-        played = int(dev.today_playing_time or 0)
-        limit = played + minutes
-        if limit > MAX_LIMIT_MIN:
-            raise NintendoError(f"déjà {played} min jouées aujourd'hui : Nintendo n'accepte pas plus de "
-                                f"{MAX_LIMIT_MIN // 60} h par jour, choisir moins")
-        await self._apply_limit(limit)
-        log.info("nintendo: +%s min of play from now (daily limit %s min, %s already played)", minutes, limit, played)
-
     async def _apply_limit(self, minutes: int | None) -> None:
         from pynintendoparental.enum import RestrictionMode
 
@@ -386,8 +324,6 @@ class NintendoManager:
         self._lock = threading.Lock()
         self.service: NintendoService | None = None
         self._pending = None          # (aiohttp session, Authenticator) between start and finish
-        self.mode_get: Callable[[], dict | None] | None = None   # set by Runtime (saved in the database)
-        self.mode_set: Callable[[dict], None] | None = None
         self.on_event: Callable[[str, str], None] | None = None  # set by Runtime (journal)
 
     def _run(self, coro, timeout: float = CALL_TIMEOUT_S):
@@ -400,7 +336,6 @@ class NintendoManager:
                 self.service = None
             if session_token:
                 self.service = NintendoService(session_token, device_id, self._tz, loop=self._loop,
-                                               mode_get=self.mode_get, mode_set=self.mode_set,
                                                on_event=self.on_event)
                 self.service.start()
 
@@ -418,23 +353,17 @@ class NintendoManager:
             raise NintendoError("console Nintendo non configurée")
         return svc.set_limit(minutes)
 
-    def add_time(self, minutes: int) -> dict[str, Any]:
+    def set_allowed(self, allowed: bool, today_min: int | None = None) -> dict[str, Any]:
         svc = self.service
         if svc is None:
             raise NintendoError("console Nintendo non configurée")
-        return svc.add_time(minutes)
+        return svc.set_allowed(allowed)
 
     def cancel_wait(self) -> dict[str, Any]:
         svc = self.service
         if svc is None:
             raise NintendoError("console Nintendo non configurée")
         return svc.cancel_wait()
-
-    def end_extra(self) -> dict[str, Any]:
-        svc = self.service
-        if svc is None:
-            raise NintendoError("console Nintendo non configurée")
-        return svc.end_extra()
 
     @property
     def waiting(self) -> bool:

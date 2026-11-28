@@ -114,6 +114,7 @@ main{display:flex;flex-direction:column;gap:14px;padding-block:6px 40px}
 .state.free{background:var(--ok-soft);color:var(--ok)} .state.blocked{background:var(--bad-soft);color:var(--bad)}
 .boxstate{color:var(--muted);font-size:12px;margin-left:auto}
 .cinfo{color:var(--muted);font-size:12.5px}
+.eqtag{display:inline-flex;align-items:center;gap:4px}.eqtag svg{width:13px;height:13px}
 .ctodo{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px dashed var(--line);border-radius:999px;padding:4px 10px;opacity:.7;cursor:help}
 .hright{display:flex;align-items:center;gap:8px}.btn.lang{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;font-size:12.5px;font-weight:600}.btn.lang svg{width:20px;height:14px;border-radius:2px;box-shadow:0 0 0 1px var(--line);flex:none}.btn.logout{padding:6px 10px;font-size:12.5px}
 .login{max-width:420px;margin:24px auto}.login .field input{border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:9px 12px;font-size:15px}
@@ -288,7 +289,7 @@ const TR_EXACT=new Map(Object.entries({
 "État inconnu":"Unknown state","PSN à reconnecter":"PSN to reconnect","session PSN à reconnecter":"PSN session to reconnect",
 "Arrêter le temps ajouté (retour à Bloquée)":"Stop extra time (back to Blocked)","non configurée":"not configured",
 "Console":"Console","console":"console","lecture…":"reading…","PSN injoignable":"PSN unreachable","injoignable":"unreachable",
-"aucun ajout":"nothing added","Aucun temps ajouté sur la période":"No extra time over the period",
+"aucun ajout":"nothing added","Temps additionnel donné manuellement sur la période":"Time added manually over the period","Aucun temps ajouté sur la période":"No extra time over the period",
 "Temps ajouté manuellement sur la période":"Time added manually over the period",
 "Pas encore de temps de connexion mesuré sur cette période.":"No connection time measured over this period yet.",
 "Connexion à la box":"Box connection","Adresse IP de la box":"Box IP address","Mot de passe d'administration":"Admin password",
@@ -345,8 +346,26 @@ const TR_EXACT=new Map(Object.entries({
 "Appareils protégés enregistrés":"Protected devices saved","Console enregistrée":"Console saved","Fiches PS4 enregistrées":"PS4 devices saved",
 "TV enregistrée":"TV saved","Téléphones enregistrés":"Phones saved","PSN connecté":"PSN connected","PSN déconnecté":"PSN disconnected","Compte PS4 choisi":"PS4 account chosen",
 "Planning enregistré":"Schedule saved","Planning supprimé":"Schedule deleted","Lecture des données Nintendo…":"Reading Nintendo data…",
+"Équipements":"Equipment","Équipement":"Equipment","Nouvel équipement":"New equipment","Plateforme":"Platform","Planning":"Schedule",
+"aucune":"none","Aucun équipement.":"No equipment.","Équipement enregistré":"Equipment saved","Équipement supprimé":"Equipment deleted",
+"Ex. Switch, TV du salon, téléphone":"e.g. Switch, living-room TV, phone","ajouté (équipements)":"added (equipment)",
+"jeu autorisé":"play allowed","jeu bloqué":"play blocked","Wi-Fi toujours ouvert":"Wi-Fi always open","envoi en cours…":"sending…","à configurer":"to set up",
+"Autorisé":"Allowed","Coupé":"Cut","Pilotage de la PS4":"PS4 control",
+"Équipement : ajouter du temps ou revenir au planning":"Equipment: add time or go back to the schedule",
+"compte Nintendo non connecté (Réglages → Switch)":"Nintendo account not connected (Settings → Switch)",
+"PSN non connecté ou compte enfant non choisi (Réglages → PS4)":"PSN not connected or no child account chosen (Settings → PS4)",
+"état Nintendo périmé":"Nintendo state outdated","état PSN périmé":"PSN state outdated","session PSN à reconnecter":"PSN session to reconnect",
+"module Nintendo absent de cette image":"Nintendo module missing from this image","module PS4 absent de cette image":"PS4 module missing from this image",
+"Contrôle parental Nintendo : sans limite quand l'équipement est autorisé, limite 0 sinon":"Nintendo parental control: no limit when the equipment is allowed, limit 0 otherwise",
+"Temps ajouté : autorisé quel que soit le planning, puis retour automatique au planning":"Extra time: allowed whatever the schedule, then automatic return to the schedule",
+"Fiche(s) réseau de l'équipement (plusieurs possibles : Wi-Fi et dock d'une console, MAC aléatoire et MAC MLO d'un téléphone). Les appareils protégés et ceux d'un autre équipement ne sont pas proposés.":"Network device(s) of the equipment (several allowed: Wi-Fi and dock of a console, random MAC and MLO MAC of a phone). Protected devices and those of another equipment are not offered.",
+"Plateforme PlayStation 4 : toutes les fiches de l'équipement gardent Internet en permanence (la console doit rester en ligne) ; n'y cochez que la console.":"PlayStation 4 platform: every device of the equipment keeps Internet at all times (the console must stay online); tick only the console.",
+"Confirmer : la console sera bloquée, puis l'équipement supprimé":"Confirm: the console will be blocked, then the equipment deleted",
+"limite PSN illisible":"PSN limit unreadable","équipement inconnu":"unknown equipment","nom de l'équipement : de 1 à 30 caractères":"equipment name: 1 to 30 characters",
+"Family Link : prévu pour une prochaine version":"Family Link: planned for a later version","planning inconnu":"unknown schedule","planning : identifiant entier attendu":"schedule: integer id expected",
 "Wi-Fi":"Wi-Fi","Ethernet":"Ethernet","Box":"Box","Switch":"Switch","PS4":"PS4","TV":"TV","Agent":"Agent"
 }));
+for(const [k,v] of [...TR_EXACT])if(/emps ajouté/.test(k))TR_EXACT.set(k.replace(/emps ajouté/g,"emps additionnel"),v);   // « Temps additionnel » (0.21)
 const TR_RULES=[
  // nombres et unités
  [/(\d),(\d)/g,"$1.$2"],[/\bMo\b/g,"MB"],[/\bGo\b/g,"GB"],[/\bko\b/g,"kB"],[/(\d) o\b/g,"$1 B"],
@@ -355,19 +374,49 @@ const TR_RULES=[
  [/mis à jour à/g,"updated at"],[/(\d+) connecté\(s\)/g,"$1 connected"],[/^Plannings · /,"Schedules · "],[/^Temps · /,"Usage · "],[/(\d+) entrée\(s\)/,"$1 entr(ies)"],
  [/½ journée/g,"½ day"],[/\b1 jour\b/g,"1 day"],[/\b2 jours\b/g,"2 days"],[/\b1 semaine\b/g,"1 week"],
  [/^Déconnectés \((\d+)\)$/,"Disconnected ($1)"],[/· déconnecté/g,"· disconnected"],
+ // journal 0.20 (TV, téléphones) : règles ancrées, avant les règles génériques des équipements
+ [/^TV : planning /,"TV: schedule "],[/^TV : jusqu'à /,"TV: until "],[/^TV : \+(\d+) min, Internet ouvert jusqu'à/,"TV: +$1 min, Internet open until"],[/^TV : fin du temps (?:ajouté|additionnel), retour au planning/,"TV: end of extra time, back to the schedule"],[/^TV : temps (?:ajouté|additionnel) annulé, retour au planning/,"TV: extra time cancelled, back to the schedule"],[/^téléphone (.+) : \+(\d+) min(?=,|$)/,"phone $1: +$2 min"],[/^téléphone (.+) : \+(\d+) min, Internet ouvert jusqu'à/,"phone $1: +$2 min, Internet open until"],[/^téléphone (.+) : fin du temps (?:ajouté|additionnel), retour au planning/,"phone $1: end of extra time, back to the schedule"],[/^téléphone (.+) : temps (?:ajouté|additionnel) annulé, retour au planning/,"phone $1: extra time cancelled, back to the schedule"],
+ // équipements (0.21)
+ [/\(temps (?:ajouté|additionnel) jusqu'à /g,"(extra time until "],
+ [/^Temps (?:ajouté|additionnel) jusqu'à /,"Extra time until "],[/^temps (?:ajouté|additionnel) jusqu'à /,"extra time until "],[/^Planning : /,"Schedule: "],[/^planning /,"schedule "],
+ [/^temps (?:ajouté|additionnel), puis planning /,"extra time, then schedule "],[/ : temps (?:ajouté|additionnel) jusqu'à /g," : extra time until "],
+ [/ : PS4, Internet toujours ouvert \(contrôle Sony\)/," : PS4, Internet always open (Sony control)"],[/ : en attente de synchronisation avec Nintendo/," : waiting for sync with Nintendo"],
+ [/^Équipement (.+) \((\d+) fiche\(s\) réseau\)$/,"Equipment $1 ($2 network device(s))"],
+ [/^Équipement « (.+) » : « (.+) »/,"Equipment « $1 »: « $2 »"],[/— autorisé jusqu'à/,"— allowed until"],[/^Équipement : refusé — /,"Equipment: refused — "],
+ [/ : \+(\d+) min, autorisé jusqu'à /," : +$1 min, allowed until "],[/ : fin du temps (?:ajouté|additionnel), retour au planning/," : end of extra time, back to the schedule"],
+ [/ : temps (?:ajouté|additionnel) annulé, retour au planning/," : extra time cancelled, back to the schedule"],[/ : planning « /," : schedule « "],
+ [/équipement « (.+?) » enregistré \((\d+) fiche\(s\) réseau, plateforme /,"equipment « $1 » saved ($2 network device(s), platform "],[/équipement « (.+) » supprimé/,"equipment « $1 » deleted"],
+ [/ : autorisé \(/," : allowed ("],[/ : bloqué \(/," : blocked ("],[/ : sans limite$/,": no limit"],[/ : limite 0, déconnexion forcée$/,": limit 0, forced sign-out"],[/ : limite 0$/,": limit 0"],[/(\d+) h par jour$/,"$1 h per day"],
+ [/ : écriture (.+) refusée \((.+)\), nouvel essai dans (\d+) min/," : $1 write refused ($2), retry in $3 min"],[/\(état lu : (\w+)\)/,"(state read: $1)"],[/^écriture refusée : /,"write refused: "],
+ [/migration 0\.21 : (\d+) équipement\(s\) créé\(s\)/,"migration 0.21: $1 equipment created"],[/console Nintendo choisie/,"Nintendo console chosen"],
+ [/^(Autorisé|Coupé) : /,(m,a)=>({"Autorisé":"Allowed","Coupé":"Cut"})[a]+": "],[/ · limite 0/," · limit 0"],[/\bjeu (autorisé|bloqué)\b/,(m,a)=>"play "+({"autorisé":"allowed","bloqué":"blocked"})[a]],
+ [/^Un $/,"An "],[/^regroupe une ou plusieurs fiches réseau, une plateforme \(Nintendo Switch, PlayStation 4, ou aucune pour une TV ou un téléphone\) et un planning\.$/,"groups one or more network devices, a platform (Nintendo Switch, PlayStation 4, or none for a TV or a phone) and a schedule."],
+ [/^Autorisé = temps (?:ajouté|additionnel) en cours ou planning ouvert$/,"Allowed = extra time running or schedule open"],[/^, appliqué à toutes ses fiches \(box\) et à sa plateforme\.$/,", applied to all its devices (box) and to its platform."],
+ [/^ouvre jusqu'à une heure donnée \(même après minuit\), puis le planning reprend la main\.$/,"opens until a given time (even after midnight), then the schedule takes over again."],
+ [/^La console est pilotée par son $/,"The console is driven by its "],[/^La PS4 est pilotée par son $/,"The PS4 is driven by its "],[/^équipement$/,"equipment"],
+ [/^\(Réglages → Équipements, plateforme Nintendo Switch\) : autorisé = sans limite, bloqué = limite 0\. Pendant l'envoi d'un changement, son Internet reste ouvert jusqu'à ce qu'elle l'ait reçu\.$/,"(Settings → Equipment, platform Nintendo Switch): allowed = no limit, blocked = limit 0. While a change is being sent, its Internet stays open until it has received it."],
+ [/^\(Réglages → Équipements, plateforme PlayStation 4\)\.$/,"(Settings → Equipment, platform PlayStation 4)."],[/^Bloqué$/,"Blocked"],[/^autorisé$/,"allowed"],[/^Wi-Fi n'est jamais coupé$/,"Wi-Fi is never cut"],
+ [/^= temps de jeu 0 \+ déconnexion forcée \(Sony\) ;$/,"= play time 0 + forced sign-out (Sony);"],[/^: elle doit rester en ligne pour recevoir le blocage\. L'enfant doit jouer$/,": it must stay online to receive the block. The child must play"],
+ [/^: hors-ligne ou sur un profil local, aucun contrôle distant ne s'applique\. L'agent ré-applique le blocage \(un changement fait dans l'appli Sony est écrasé\)\.$/,": offline or on a local profile, no remote control applies. The agent re-applies the block (a change made in the Sony app is overwritten)."],
+ [/^Son $/,"Its "],
+ [/appareil inconnu de la box : /g,"device unknown to the box: "],[/appareil protégé, toujours « Pas de restriction » : /g,"protected device, always « No restriction »: "],
+ [/un seul équipement (.+) \(une seule console pilotée\)/,"only one $1 equipment (one console driven)"],[/déjà dans un autre équipement : /,"already in another equipment: "],
+ [/un équipement « (.+) » existe déjà/,"an equipment « $1 » already exists"],[/plateforme attendue : /,"platform expected: "],[/minutes attendues : /,"minutes expected: "],
+ [/^simulation : (.+) : écrirait (autorisé|bloqué) \(/,(m,a,b)=>"simulation: "+a+": would write "+({"autorisé":"allowed","bloqué":"blocked"})[b]+" ("],
+ [/ré-application : ouverture rétablie/,"re-applied: opening restored"],[/, puis toutes les (\d+) min au plus/,", then every $1 min at most"],[/ : (\d+ h(?: \d\d)?|\d+ min) aujourd'hui$/,": $1 today"],[/équipement supprimé/,"equipment deleted"],
  // consoles, TV, téléphones
- [/Revenir au planning (.+) maintenant/,"Back to schedule $1 now"],[/^TV : planning /,"TV: schedule "],[/^TV : jusqu'à /,"TV: until "],
+ [/Revenir au planning (.+) maintenant/,"Back to schedule $1 now"],
  [/^Téléphone : planning /,"Phone: schedule "],[/^Téléphone : jusqu'à /,"Phone: until "],
  [/Internet ouvert jusqu'à ([\d:]+), puis planning /,"Internet open until $1, then schedule "],[/^suit le planning /,"follows schedule "],
  [/^\+ (.+) maintenant$/,"+ $1 now"],[/^\+ (.+) \(en plus\)$/,"+ $1 (more)"],
- [/Arrêter le temps ajouté \(retour à (.+)\)/,"Stop extra time (back to $1)"],[/^Débloquer \((.+)\/jour\)$/,"Unblock ($1/day)"],[/^Débloquée \((.+)\/j\)$/,"Unblocked ($1/day)"],
+ [/Arrêter le temps (?:ajouté|additionnel) \(retour à (.+)\)/,"Stop extra time (back to $1)"],[/^Débloquer \((.+)\/jour\)$/,"Unblock ($1/day)"],[/^Débloquée \((.+)\/j\)$/,"Unblocked ($1/day)"],
  [/^Reste (.+)$/,"$1 left"],[/^Envoi en cours \((.+)\)…$/,"Sending ($1)…"],[/^Envoi en cours…$/,"Sending…"],
  [/joué (.+?) aujourd'hui/g,"played $1 today"],[/joué/g,"played"],[/bloqué \(played/g,"blocked (played"],[/s'arrête vers ([\d:]+), puis bloquée/,"stops around $1, then blocked"],
  [/jouable jusqu'à/g,"playable until"],[/\+ (.+) ajouté\b/g,"+ $1 added"],[/(\d+) ajouts?\b/g,"$1 added"],
  [/(.+) : à configurer$/,"$1: to set up"],[/Connexion (.+) à configurer dans Réglages → (.+)/,"$1 connection to set up in Settings → $2"],
  [/^Nintendo : connexion…$/,"Nintendo: connecting…"],[/^Nintendo : injoignable$/,"Nintendo: unreachable"],
  // états
- [/^Internet autorisé/,"Internet allowed"],[/^Internet coupé/,"Internet cut"],[/\(temps ajouté\)/,"(extra time)"],
+ [/^Internet autorisé/,"Internet allowed"],[/^Internet coupé/,"Internet cut"],[/\(temps (?:ajouté|additionnel)\)/,"(extra time)"],
  [/box : autorisé/g,"box: allowed"],[/box : coupé/g,"box: cut"],[/box : /g,"box: "],[/· à appliquer/g,"· to apply"],[/\(par défaut\)/g,"(default)"],
  [/^Port (\S+)/,"Port $1"],[/^Ethernet · /,"Ethernet · "],
  [/^La box ne mesure pas la consommation Ethernet par appareil/,"The box does not measure Ethernet usage per device"],[/: les (\d+) appareils passent par le port (\d+), derrière un switch\./,": the $1 devices go through port $2, behind a switch."],
@@ -390,23 +439,23 @@ const TR_RULES=[
  // journal et messages du serveur
  [/^réglages : /,"settings: "],[/mode de la console : bloquée \(Internet coupé\)/,"console mode: blocked (Internet cut)"],
  [/mode de la console : débloquée \(Internet suit le planning\)/,"console mode: unblocked (Internet follows the schedule)"],
- [/mode de la console : temps ajouté \(Internet ouvert jusqu'à la fin\)/,"console mode: extra time (Internet open until the end)"],
- [/mode de la PS4 : bloquée \(plus de temps de jeu\)/,"PS4 mode: blocked (no more play time)"],[/mode de la PS4 : débloquée \((.+)\/jour\)/,"PS4 mode: unblocked ($1/day)"],[/mode de la PS4 : temps ajouté pour aujourd'hui/,"PS4 mode: extra time for today"],
+ [/mode de la console : temps (?:ajouté|additionnel) \(Internet ouvert jusqu'à la fin\)/,"console mode: extra time (Internet open until the end)"],
+ [/mode de la PS4 : bloquée \(plus de temps de jeu\)/,"PS4 mode: blocked (no more play time)"],[/mode de la PS4 : débloquée \((.+)\/jour\)/,"PS4 mode: unblocked ($1/day)"],[/mode de la PS4 : temps (?:ajouté|additionnel) pour aujourd'hui/,"PS4 mode: extra time for today"],
  [/« (.+) » appliqué sur PSN/,"« $1 » applied on PSN"],[/« (.+) » : envoi à (PSN|Nintendo)/,"« $1 »: sending to $2"],[/« (.+) » accepté par Nintendo, en attente de la console/,"« $1 » accepted by Nintendo, waiting for the console"],
  [/« (.+) » reçu par la console/,"« $1 » received by the console"],[/« (.+) » en échec : /,"« $1 » failed: "],[/« (.+) » refusé : /,"« $1 » refused: "],
  [/« (.+) » pas encore reçu : relance (\d+) envoyée/,"« $1 » not received yet: retry $2 sent"],[/« (.+) » : attente de la console annulée/,"« $1 »: wait for the console cancelled"],
  [/lecture de la box en échec : /,"box reading failed: "],[/lecture de la box rétablie/,"box reading restored"],[/lecture Nintendo en échec : /,"Nintendo reading failed: "],[/lecture Nintendo rétablie/,"Nintendo reading restored"],[/lecture PSN en échec : /,"PSN reading failed: "],
  [/^connexion de (\S+) depuis /,"login of $1 from "],[/^connexion refusée depuis /,"login refused from "],
- [/^TV : \+(\d+) min, Internet ouvert jusqu'à/,"TV: +$1 min, Internet open until"],[/^TV : fin du temps ajouté, retour au planning/,"TV: end of extra time, back to the schedule"],[/^TV : temps ajouté annulé, retour au planning/,"TV: extra time cancelled, back to the schedule"],
- [/^téléphone (.+) : \+(\d+) min(?=,|$)/,"phone $1: +$2 min"],[/, Internet ouvert jusqu'à/,", Internet open until"],[/^téléphone (.+) : \+(\d+) min, Internet ouvert jusqu'à/,"phone $1: +$2 min, Internet open until"],[/^téléphone (.+) : fin du temps ajouté, retour au planning/,"phone $1: end of extra time, back to the schedule"],[/^téléphone (.+) : temps ajouté annulé, retour au planning/,"phone $1: extra time cancelled, back to the schedule"],
- [/téléphone : temps ajouté jusqu'à/,"phone: extra time until"],[/TV : temps ajouté jusqu'à/,"TV: extra time until"],
- [/temps ajouté arrêté depuis la page : retour à « bloquée »/,"extra time stopped from the page: back to « blocked »"],[/temps ajouté arrêté depuis la page/,"extra time stopped from the page"],
+ 
+ [/, Internet ouvert jusqu'à/,", Internet open until"],
+ [/téléphone : temps (?:ajouté|additionnel) jusqu'à/,"phone: extra time until"],[/TV : temps (?:ajouté|additionnel) jusqu'à/,"TV: extra time until"],
+ [/temps (?:ajouté|additionnel) arrêté depuis la page : retour à « bloquée »/,"extra time stopped from the page: back to « blocked »"],[/temps (?:ajouté|additionnel) arrêté depuis la page/,"extra time stopped from the page"],
  [/(\d+) téléphone\(s\) d'enfant/,"$1 child phone(s)"],[/TV liée à (\d+) fiche\(s\) réseau/,"TV linked to $1 network device(s)"],[/PS4 liée à (\d+) fiche\(s\) réseau/,"PS4 linked to $1 network device(s)"],[/console liée à (\d+) fiche\(s\) réseau/,"console linked to $1 network device(s)"],
  [/, planning « /,", schedule « "],[/(\d+) appareil\(s\) protégé\(s\)/,"$1 protected device(s)"],[/application des plannings (arrêtée|en simulation|active)/,(m,a)=>"schedule enforcement "+{"arrêtée":"stopped","en simulation":"in simulation","active":"active"}[a]],
  [/compte Nintendo connecté/,"Nintendo account connected"],[/compte Nintendo déconnecté/,"Nintendo account disconnected"],[/PSN connecté, (\d+) compte\(s\) enfant/,"PSN connected, $1 child account(s)"],[/compte PS4 = /,"PS4 account = "],
- [/ré-application : blocage rétabli/,"re-applied: block restored"],[/Fin du temps ajouté/,"End of extra time"],[/\(minuit\)/,"(midnight)"],
- [/console bloquée/,"console blocked"],[/temps ajouté écoulé/,"extra time used up"],[/temps ajouté : (\d+) min de jeu restantes/,"extra time: $1 min of play left"],[/console : en attente de synchronisation avec Nintendo/,"console: waiting for sync with Nintendo"],
- [/Internet suit la console : /,"Internet follows the console: "],[/^Temps ajouté : /,"Extra time: "],
+ [/ré-application : blocage rétabli/,"re-applied: block restored"],[/Fin du temps (?:ajouté|additionnel)/,"End of extra time"],[/\(minuit\)/,"(midnight)"],
+ [/console bloquée/,"console blocked"],[/temps (?:ajouté|additionnel) écoulé/,"extra time used up"],[/temps (?:ajouté|additionnel) : (\d+) min de jeu restantes/,"extra time: $1 min of play left"],[/console : en attente de synchronisation avec Nintendo/,"console: waiting for sync with Nintendo"],
+ [/Internet suit la console : /,"Internet follows the console: "],[/^Temps (?:ajouté|additionnel) : /,"Extra time: "],
  // messages temporaires (toasts)
  [/^Console : « (.+) » envoyé à la PS4$/,"Console: « $1 » sent to the PS4"],[/^Console : « (.+) » accepté par Nintendo, en attente de la console$/,"Console: « $1 » accepted by Nintendo, waiting for the console"],
  [/^(TV|Téléphone|Console) : « (.+) »/,(m,a,b)=>({"TV":"TV","Téléphone":"Phone","Console":"Console"}[a])+": « "+b+" »"],[/— Internet ouvert jusqu'à/,"— Internet open until"],[/— retour au planning/,"— back to the schedule"],
@@ -516,10 +565,10 @@ function deviceIcon(x){
 /* ---------- état ---------- */
 const KINDS=[["wifi","Wi-Fi",ICON.wifi],["eth","Ethernet",ICON.eth],["act","Temps",ICON.clock],["prof","Réglages",ICON.gear]];
 const UW=[["12h","½ journée"],["24h","1 jour"],["48h","2 jours"],["168h","1 semaine"]];
-const CONFS=[["prof","Plannings"],["box","Box"],["nin","Switch"],["ps4","PS4"],["tv","TV"],["phone","Téléphones"],["log","Journal"]];
+const CONFS=[["prof","Plannings"],["eq","Équipements"],["box","Box"],["nin","Switch"],["ps4","PS4"],["log","Journal"]];
 const W=[["now","Maintenant"],["5","5 min"],["15","15 min"],["30","30 min"],["60","1 h"]];
 const DAYS=["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"],DAYS_L=["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"];
-let conf="prof",JSRC="all",JROUT=false,SET=null,ALLDEV=[],NLOGIN=null,sortBy="name",kind="wifi",win="15",uwin="24h",editing=false,editor=null,PROFILES=[],ACTIONS=[],ENF={mode:"off"},NIN={configured:false},PS4={configured:false},PS4CH=null,TV={configured:false},PH={configured:false,until:{}};
+let conf="prof",JSRC="all",JROUT=false,SET=null,ALLDEV=[],NLOGIN=null,sortBy="name",kind="wifi",win="15",uwin="24h",editing=false,editor=null,PROFILES=[],ACTIONS=[],ENF={mode:"off"},PS4CH=null,EQ=[],EQX=[],EQNEW=false;
 try{const k=localStorage.getItem("pchome-kind");kind=["wifi","eth","act","prof"].includes(k)?k:"wifi";win=localStorage.getItem("pchome-win")||"15";if(UW.some(w=>w[0]===localStorage.getItem("pchome-uwin")))uwin=localStorage.getItem("pchome-uwin");sortBy=localStorage.getItem("pchome-sort")==="rate"?"rate":"name";const c=localStorage.getItem("pchome-conf");if(CONFS.some(x=>x[0]===c))conf=c}catch(e){}
 let offlineOpen=false;try{offlineOpen=localStorage.getItem("pchome-offline")==="1"}catch(e){}
 {const h=location.hash.slice(1);if(["wifi","eth","act","prof"].includes(h))kind=h}
@@ -568,9 +617,9 @@ function who(x){
 }
 function stateBadge(x){
   const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
-  const added=x.console==="tv"||x.console==="phone";   // TV and phones: the rule is the added time, not a console
-  const by=x.desired_by==="console"?` title="${added?"Temps ajouté":"Internet suit la console"} : ${esc(x.desired_reason||"")}"`:"";
-  return `<span class="state ${x.desired}"${by}>${x.desired==="free"?"Internet autorisé":"Internet coupé"}${x.desired_by==="console"?(added?" (temps ajouté)":" (console)"):""}${until}</span>`;
+  const eq=x.desired_by==="equipment", added=eq&&/temps additionnel/.test(x.desired_reason||"");
+  const by=eq?` title="${esc(x.desired_reason||"")}"`:"";
+  return `<span class="state ${x.desired}"${by}>${x.desired==="free"?"Internet autorisé":"Internet coupé"}${added?" (temps additionnel)":""}${until}</span>`;
 }
 function boxState(x){
   const cut=!!x.parental_enable, want=x.desired==="blocked";
@@ -582,76 +631,37 @@ function profileCtl(x){
   const opts=PROFILES.map(p=>`<option value="${p.id}" ${p.id===x.profile_id?"selected":""}>${esc(p.name)}${p.system===2&&x.profile_default&&p.id===x.profile_id?" (par défaut)":""}</option>`).join("");
   return `<select class="pselect" data-mac="${esc(x.mac)}" aria-label="Planning de ${esc(x.nickname||x.hostname)}">${opts}</select>`;
 }
-/* Console : bloquée / débloquée (règle de tous les jours), +N min à partir de maintenant.
-   Switch = API Nintendo (limite de temps + Internet) ; PS4 = Internet (box) + mise en veille locale. */
-function consoleSelect(kind,cur,waiting,choices,freeLabel,endLabel){
-  const opts=[["",cur],...(endLabel?[["plan",endLabel]]:[]),["block","Bloquer"],["free",freeLabel||"Débloquer (suit le planning)"],
-    ...(choices||[]).map(m=>["+"+m,"+ "+dur(m)+" maintenant"])];
-  return `<select class="pselect cselect" data-kind="${kind}" ${waiting?"disabled title=\"Commande en cours d'envoi à la console : menu disponible dès qu'elle l'a reçue\"":""} aria-label="Console : bloquer, débloquer ou ajouter du temps">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
-}
-function consoleTodo(where){
-  return `<span class="cselect ctodo" title="Connexion ${where} à configurer dans Réglages → ${where}">⚙ ${where} : à configurer</span>`;
-}
-function consoleCtl(x){
-  if(!x.console)return "";
-  if(x.console==="ps4")return PS4.configured?ps4Ctl(x):consoleTodo("PlayStation");
-  if(x.console==="tv")return tvCtl(x);
-  if(x.console==="phone")return phoneCtl(x);
-  if(!NIN.configured)return consoleTodo("Switch");
-  const c=NIN.console;
-  if(!c)return `<span class="boxstate mismatch" title="${esc(NIN.last_error||"")}">Nintendo : ${NIN.last_error?"injoignable":"connexion…"}</span>`;
-  const mode=NIN.mode||(c.limit_min==null?"unlocked":"blocked");
-  let cur=mode==="blocked"?"Bloquée":mode==="unlocked"?"Débloquée (planning)":c.remaining_min>0?`Reste ${dur(c.remaining_min)}`:"Temps écoulé";
-  const waiting=NIN.command&&["sending","accepted"].includes(NIN.command.status);
-  if(waiting)cur=`Envoi en cours (${NIN.command.label})…`;
-  const sel=consoleSelect("nin",cur,waiting,NIN.extra_choices||[15,30,60,120,180],null,mode==="extra"?"Arrêter le temps ajouté (retour à Bloquée)":null);
-  const info=[`joué ${dur(c.played_min)}`];
-  if(mode==="extra"&&c.ends_at)info.push(`s'arrête vers ${new Date(c.ends_at*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}, puis bloquée`);
-  return sel+`<span class="cinfo${NIN.last_error?" mismatch":""}" title="${esc(NIN.last_error||"Temps de jeu compté par Nintendo ; l'heure d'arrêt recule si la console est en pause")}">${info.join(" · ")}</span>`;
-}
-/* TV : suit son planning ; « +N » ouvre Internet N min de plus (cumulable), puis retour au planning. */
+/* Équipement (0.21) : la même commande pour la Switch, la PS4, la TV et les téléphones.
+   Autorisé = temps additionnel en cours OU planning ouvert, sur toutes ses fiches réseau et sur sa plateforme ;
+   « +N » en temps d'horloge (s'ajoute au temps en cours, continue après minuit), puis retour au planning. */
 const tvTime=ts=>new Date(ts*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
-function tvCtl(x){
-  const until=TV.until,plan=x.profile_name||TV.profile_name||"planning";
-  const cur=until?`TV : jusqu'à ${tvTime(until)}`:`TV : planning ${plan}`;
-  const opts=[["",cur],...(until?[["plan",`Revenir au planning ${plan} maintenant`]]:[]),
-    ...(TV.extra_choices||[30,60,120,180]).map(m=>["+"+m,"+ "+dur(m)+(until?" (en plus)":" maintenant")])];
-  const sel=`<select class="pselect cselect" data-kind="tv" aria-label="TV : ajouter du temps ou revenir au planning">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
-  const info=until?`Internet ouvert jusqu'à ${tvTime(until)}, puis planning ${plan}`:`suit le planning ${plan}`;
-  return sel+`<span class="cinfo" title="Temps ajouté : Internet ouvert sur la TV quel que soit le planning, puis retour automatique au planning">${esc(info)}</span>`;
+const eqOf=x=>EQ.find(e=>e.id===x.equipment);
+function eqInfo(e){
+  const info=[],v=e.platform_view;let err=null;
+  if(v){
+    info.push(e.allowed?"jeu autorisé":"jeu bloqué");
+    if(!v.configured){info.push(v.error||"à configurer");err=v.error}
+    else if(v.error){info.push(`${e.platform_label} : ${v.error}`);err=v.error}
+    else if(v.waiting)info.push("envoi en cours…");
+    else if(v.played_min==null)info.push("lecture…");
+    else info.push(`joué ${dur(v.played_min)}`+(v.limit_min==null?"":v.limit_min===0?" · limite 0":` / ${dur(v.limit_min)}`));
+    if(v.playable_until&&e.allowed)info.push(`jouable jusqu'à ${tvTime(v.playable_until)}`);
+  }
+  if(e.wifi_always_open)info.push("Wi-Fi toujours ouvert");
+  if(!info.length)info.push(e.timer_until?`temps additionnel, puis planning ${e.profile_name}`:`suit le planning ${e.profile_name}`);
+  const title=err||(e.platform==="ps4"?"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":
+    e.platform==="nintendo"?"Contrôle parental Nintendo : sans limite quand l'équipement est autorisé, limite 0 sinon":"Temps additionnel : autorisé quel que soit le planning, puis retour automatique au planning");
+  return `<span class="cinfo${err?" mismatch":""}" title="${esc(title)}">${esc(info.join(" · "))}</span>`;
 }
-/* Téléphone d'enfant : suit son propre planning ; « +N » ouvre Internet N min de plus (minuteur par téléphone), puis retour au planning. */
-function phoneCtl(x){
-  const until=(PH.until||{})[x.mac],plan=x.profile_name||"planning";
-  const cur=until?`Téléphone : jusqu'à ${tvTime(until)}`:`Téléphone : planning ${plan}`;
-  const opts=[["",cur],...(until?[["plan",`Revenir au planning ${plan} maintenant`]]:[]),
-    ...(PH.extra_choices||[30,60,120]).map(m=>["+"+m,"+ "+dur(m)+(until?" (en plus)":" maintenant")])];
-  const sel=`<select class="pselect cselect" data-kind="phone" data-mac="${esc(x.mac)}" aria-label="Téléphone : ajouter du temps ou revenir au planning">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
-  const info=until?`Internet ouvert jusqu'à ${tvTime(until)}, puis planning ${plan}`:`suit le planning ${plan}`;
-  return sel+`<span class="cinfo" title="Temps ajouté : Internet ouvert sur ce téléphone quel que soit son planning, puis retour automatique au planning">${esc(info)}</span>`;
-}
-function ps4Ctl(x){
-  if(!PS4.configured)return "";
-  const ch=PS4.child,err=PS4.last_error,need=PS4.needs_reconnect;
-  const waiting=PS4.command&&PS4.command.status==="sending";
-  const unlock=dur(PS4.unlock_min||240);
-  const hasLimit=ch&&ch.limit_min!=null;
-  // État affiché = le choix pc-home, sinon déduit de la limite réelle lue dans l'API Sony.
-  const mode=PS4.mode||(hasLimit?(ch.limit_min===0?"blocked":"unlocked"):null);
-  let cur=need?"PSN à reconnecter":
-    mode==="blocked"?"Bloquée":
-    mode==="unlocked"?`Débloquée (${hasLimit?dur(ch.limit_min):unlock}/j)`:
-    mode==="extra"?"Temps ajouté":"État inconnu";
-  if(waiting)cur="Envoi en cours…";
-  const sel=consoleSelect("ps4",cur,waiting,PS4.extra_choices||[30,60,120],`Débloquer (${unlock}/jour)`,
-    PS4.extra_active?"Arrêter le temps ajouté (retour à "+(mode==="extra"?"Bloquée":unlock+"/jour")+")":null);
-  const info=[];
-  if(need)info.push("PSN à reconnecter");
-  else if(hasLimit)info.push(ch.limit_min===0?`bloqué (joué ${dur(ch.used_min||0)})`:`joué ${dur(ch.used_min||0)} / ${dur(ch.limit_min)}`);
-  else if(err)info.push("PSN injoignable");
-  else info.push("lecture…");
-  if(PS4.playable_until)info.push(`jouable jusqu'à ${new Date(PS4.playable_until*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}`);
-  return sel+`<span class="cinfo${err||need?" mismatch":""}" title="${esc(err||"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique")}">${info.join(" · ")}</span>`;
+function eqCtl(x){
+  const e=eqOf(x);if(!e)return "";
+  const t=e.timer_until,plan=e.profile_name;
+  const cur=t?`Temps additionnel jusqu'à ${tvTime(t)}`:"Temps additionnel";   // demande utilisateur 2026-11-28
+  const opts=[["",cur],...(t?[["plan",`Revenir au planning ${plan} maintenant`]]:[]),
+    ...(EQX.length?EQX:[15,30,60,120,180]).map(m=>["+"+m,"+ "+dur(m)+(t?" (en plus)":" maintenant")])];
+  const sel=`<select class="pselect cselect" data-kind="eq" data-eq="${e.id}" aria-label="Équipement : ajouter du temps ou revenir au planning">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
+  const tag=`<span class="tag eqtag" title="Équipement ${esc(e.name)} (${e.macs.length} fiche(s) réseau)">${e.platform==="none"?ICON.chip:ICON.game}<span data-notr>${esc(e.name)}</span></span>`;
+  return tag+sel+eqInfo(e);
 }
 function deviceCard(x,opts){
   const o=opts||{};const isEth=!x.link||!x.link.startsWith("Wifi");
@@ -672,7 +682,7 @@ function deviceCard(x,opts){
     <div style="min-width:0">${who(x)}<div class="kind">${esc(kindTxt)}</div><div class="facts">${facts.map(f=>`<span>${f}</span>`).join("")}</div></div>
     ${usage||"<div></div>"}
     ${o.usage?`<div class="bar"><span style="width:${o.max?(x.total/o.max*100).toFixed(1):0}%"></span></div>`:""}
-    <div class="foot">${profileCtl(x)}${stateBadge(x)}${consoleCtl(x)}${boxState(x)}</div>
+    <div class="foot">${profileCtl(x)}${stateBadge(x)}${x.equipment?eqCtl(x):""}${boxState(x)}</div>
   </div>`;
 }
 function stats(items){return `<div class="stats">${items.map(([v,l,c])=>`<div class="stat ${c||""}"><b>${v}</b><span>${l}</span></div>`).join("")}</div>`}
@@ -709,15 +719,17 @@ async function viewEth(){
 }
 /* ---------- Temps : temps de connexion par appareil + temps de jeu / ajouts consoles ---------- */
 const durS=s=>dur(Math.round(s/60));                 // secondes -> « h min »
-function consoleTime(label,icon,played,added,ok,note){
-  const addTxt=added&&added.minutes>0
-    ? `<span class="mf bad" title="Temps ajouté manuellement sur la période">${ICON.plus}${dur(added.minutes)} ajouté${added.count>1?` · ${added.count}×`:""}</span>`
-    : `<span class="mf ok" title="Aucun temps ajouté sur la période">${ICON.lock}aucun ajout</span>`;
-  const facts=[];
-  if(ok)facts.push(`joué ${dur(played||0)} aujourd'hui`);else facts.push(esc(note||"non configurée"));
+function eqTime(e,a){
+  const addTxt=a&&a.minutes>0
+    ? `<span class="mf bad" title="Temps additionnel donné manuellement sur la période">${ICON.plus}${dur(a.minutes)} ajouté${a.count>1?` · ${a.count}×`:""}</span>`
+    : `<span class="mf ok" title="Aucun temps additionnel sur la période">${ICON.lock}aucun ajout</span>`;
+  const v=e.platform_view,facts=[];
+  if(v&&v.played_min!=null&&!v.error)facts.push(`joué ${dur(v.played_min)} aujourd'hui`);
+  else if(v&&v.error)facts.push(esc(v.error));
+  facts.push(e.timer_until?`temps additionnel jusqu'à ${tvTime(e.timer_until)}`:`planning ${esc(e.profile_name)}`);
   facts.push(addTxt);
-  return `<div class="card dev"><div class="avatar">${icon}</div>
-    <div style="min-width:0"><b>${label}</b><div class="kind">Console</div>
+  return `<div class="card dev"><div class="avatar">${e.platform==="none"?ICON.chip:ICON.game}</div>
+    <div style="min-width:0"><b data-notr>${esc(e.name)}</b><div class="kind">${e.platform==="none"?"Équipement":esc(e.platform_label)}</div>
     <div class="facts">${facts.map(f=>`<span>${f}</span>`).join("")}</div></div><div></div></div>`;
 }
 async function viewActivity(){
@@ -725,11 +737,9 @@ async function viewActivity(){
   const label=UW.find(w=>w[0]===uwin)[1];
   const sel=`<div class="windows uwin" aria-label="Période">${UW.map(([k,l])=>`<button class="chip" data-uw="${k}" aria-pressed="${k===uwin}">${l}</button>`).join("")}</div>`;
   $("sub").textContent=`Temps · ${label} · mis à jour à ${new Date(u.generated_at*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}`;
-  const ninOk=NIN.configured&&NIN.console, p4Ok=PS4.configured&&PS4.child;
-  let cons="";
-  if(NIN.configured)cons+=consoleTime("Nintendo Switch",ICON.game,ninOk?NIN.console.played_min:0,u.added.switch,ninOk,NIN.last_error?"injoignable":"lecture…");
-  if(PS4.configured)cons+=consoleTime("PlayStation 4",ICON.game,p4Ok?(PS4.child.used_min||0):0,u.added.ps4,p4Ok,PS4.needs_reconnect?"session PSN à reconnecter":PS4.last_error?"injoignable":"lecture…");
-  const addTot=u.added.switch.minutes+u.added.ps4.minutes+((u.added.tv||{}).minutes||0)+((u.added.phone||{}).minutes||0);
+  const per=Object.fromEntries((u.equipment||[]).map(e=>[e.id,e]));
+  const cons=EQ.map(e=>eqTime(e,per[e.id])).join("");
+  const addTot=u.added_total||0;
   const trafTot=u.devices.reduce((s,x)=>s+(x.traffic_bytes||0),0);
   const max=Math.max(1,...u.devices.map(x=>x.connected_s));
   const rows=u.devices.map(x=>`<div class="card dev"><div class="avatar ${x.link&&!x.link.startsWith("Wifi")?"eth":""}">${deviceIcon(x)}</div>
@@ -737,7 +747,7 @@ async function viewActivity(){
     <div class="usage"><b>${durS(x.connected_s)}</b><small>${x.traffic_bytes!=null?"↕ "+bytes(x.traffic_bytes):"connecté"}</small></div>
     <div class="bar"><span style="width:${(x.connected_s/max*100).toFixed(1)}%"></span></div></div>`).join("");
   main.innerHTML=sel
-    +stats([[u.devices.length,"appareils suivis"],[trafTot?bytes(trafTot):"—",u.traffic_capped?"trafic Wi-Fi (~24 h)":"trafic Wi-Fi"],[addTot?dur(addTot):"—","ajouté (consoles, TV, téléphones)","cut"]])
+    +stats([[u.devices.length,"appareils suivis"],[trafTot?bytes(trafTot):"—",u.traffic_capped?"trafic Wi-Fi (~24 h)":"trafic Wi-Fi"],[addTot?dur(addTot):"—","ajouté (équipements)","cut"]])
     +`<div class="notice info">${ICON.info}<div>Temps de <b>connexion au réseau</b> (présence) sur ${label}, hors appareils « Pas de restriction » ; il se cumule depuis la mise en service. Le <b>trafic</b> par appareil n'est connu qu'en <b>Wi-Fi</b>${u.traffic_capped?" et seulement sur les dernières ~24 h":""}.</div></div>`
     +(cons?`<div class="list">${cons}</div>`:"")
     +(rows?`<div class="list">${rows}</div>`:`<div class="card empty">Pas encore de temps de connexion mesuré sur cette période.</div>`);
@@ -758,20 +768,18 @@ async function viewSettings(){
   SET=st;ALLDEV=dv.devices;
   if(conf==="box")return viewBoxSettings();
   if(conf==="ps4")return viewPs4Settings();
-  if(conf==="tv")return viewTvSettings();
-  if(conf==="phone")return viewPhoneSettings();
-  if(conf==="log")return viewJournal();
+  if(conf==="eq")return viewEquipmentSettings();
   return viewNintendoSettings();
 }
 /* Journal : échanges de l'agent avec la box et Nintendo, réglages */
-const JSOURCES=[["all","Tout"],["box","Box"],["switch","Switch"],["ps4","PS4"],["tv","TV"],["phone","Téléphones"],["agent","Agent"]];
+const JSOURCES=[["all","Tout"],["box","Box"],["switch","Switch"],["ps4","PS4"],["equipment","Équipements"],["tv","TV"],["phone","Téléphones"],["agent","Agent"]];
 async function viewJournal(){
   const d=await getJSON("/api/journal?limit=300"+(JROUT?"&routine=1":""));
   const items=d.journal.filter(j=>JSRC==="all"||j.source===JSRC);
   $("sub").textContent=`Réglages · Journal · ${items.length} entrée(s)`;
   const day=ts=>{const t=new Date(ts*1000),n=new Date();return t.toDateString()===n.toDateString()?"":t.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"})+" "};
   const hms=ts=>new Date(ts*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-  const SRC={box:"Box",switch:"Switch",ps4:"PS4",tv:"TV",phone:"Téléphones",agent:"Agent"};
+  const SRC={box:"Box",switch:"Switch",ps4:"PS4",equipment:"Équipement",tv:"TV",phone:"Téléphones",agent:"Agent"};
   main.innerHTML=`<div class="toolbar"><div class="windows">${JSOURCES.map(([k,l])=>`<button class="chip" data-act="j-src" data-k="${k}" aria-pressed="${k===JSRC}">${l}</button>`).join("")}</div>
       <label class="switch" style="font-size:13px"><input type="checkbox" id="jrout" ${JROUT?"checked":""}> réécritures de routine (chaque minute)</label></div>
     <div class="card journal">${items.length?items.map(j=>`<div class="jrow ${j.level}"><span class="jdot ${j.level}"></span><div><span class="jsrc">${SRC[j.source]||esc(j.source)}</span><span class="msg">${esc(j.message)}</span><br><small>${day(j.ts)}${hms(j.ts)}</small></div></div>`).join(""):`<div class="empty">Rien dans le journal pour l'instant.</div>`}</div>`;
@@ -821,15 +829,12 @@ function viewNintendoSettings(){
     </div>`;return;
   }
   const c=n.status&&n.status.console, err=n.status&&n.status.last_error;
-  const nint=x=>/nintendo/i.test(x.manufacturer||"")||/switch/i.test(x.nickname||"");
   main.innerHTML=`<div class="card set">
       <h3>Compte Nintendo : connecté ${srcTag(n.source)}</h3>
       <p>${c?`Console <b>${esc(c.name)}</b> : joué ${dur(c.played_min)} aujourd'hui, ${c.blocked?"bloquée":c.limit_min==null?"sans limite":dur(c.limit_min)+" par jour"}.`:err?`<b class="bad-txt">Erreur</b> : ${esc(err)}`:"Lecture des données Nintendo…"}</p>
       ${n.consoles.length>1?`<div class="row"><div class="field"><label for="s-ndev">Console contrôlée</label><select id="s-ndev">${n.consoles.map(k=>`<option value="${esc(k.id)}" ${k.id===n.device_id?"selected":""}>${esc(k.name)}</option>`).join("")}</select></div></div>`:""}
-      <p>Fiche(s) de la console dans les vues Wi-Fi / Ethernet, où s'affiche le choix du temps de jeu (Wi-Fi et dock) :</p>
-      ${devRows(n.macs,"nmac",(a,b)=>(nint(b)-nint(a))||(b.active-a.active)||byName(a,b))}
-      <div class="row"><button class="btn primary" data-act="s-nsave">Enregistrer</button><button class="btn danger" data-act="s-nout">Déconnecter le compte</button></div>
-      <p>La box doit laisser la console sur « Pas de restriction » : sans Internet, elle ne reçoit pas les réglages Nintendo.</p>
+      <div class="row">${n.consoles.length>1?`<button class="btn primary" data-act="s-nsave">Enregistrer</button>`:""}<button class="btn danger" data-act="s-nout">Déconnecter le compte</button></div>
+      <p>La console est pilotée par son <b>équipement</b> (Réglages → Équipements, plateforme Nintendo Switch) : autorisé = sans limite, bloqué = limite 0. Pendant l'envoi d'un changement, son Internet reste ouvert jusqu'à ce qu'elle l'ait reçu.</p>
     </div>`;
 }
 function viewPs4Settings(){
@@ -838,7 +843,6 @@ function viewPs4Settings(){
   if(!p||!p.available){main.innerHTML=`<div class="notice warn">${ICON.info}<div>Le module PS4 n'est pas installé dans cette version de l'agent.</div></div>`;return}
   const st=p.status,ch=st&&st.child,err=st&&st.last_error,need=st&&st.needs_reconnect;
   const unlock=dur(p.unlock_min||240),member=p.member;
-  const isps=x=>/sony|playstation/i.test(x.manufacturer||"")||/ps4|playstation/i.test(x.nickname||"");
   let connCard;
   if(!p.connected){
     connCard=`<div class="card set">
@@ -864,45 +868,40 @@ function viewPs4Settings(){
     </div>`;
   }
   const macCard=`<div class="card set">
-      <h3>Fiche(s) réseau de la PS4</h3>
-      <p>Fiche(s) où s'affiche le contrôle (bloquer / débloquer / + temps) dans les vues Wi-Fi / Ethernet :</p>
-      ${devRows(p.macs,"p4mac",(a,b)=>(isps(b)-isps(a))||(b.active-a.active)||byName(a,b))}
-      <div class="row"><button class="btn primary" data-act="s-p4save">Enregistrer</button></div>
-      <p><b>Bloquer</b> = temps de jeu 0 + déconnexion forcée (Sony) ; <b>Débloquer</b> = ${unlock}/jour ; <b>+N</b> = minutes ajoutées pour aujourd'hui. L'enfant doit jouer <b>connecté à PSN, en ligne</b> : hors-ligne ou sur un profil local, aucun contrôle distant ne s'applique. L'agent ré-applique la limite (un changement fait dans l'appli Sony est écrasé).</p>
+      <h3>Pilotage de la PS4</h3>
+      <p>La PS4 est pilotée par son <b>équipement</b> (Réglages → Équipements, plateforme PlayStation 4). <b>Bloqué</b> = temps de jeu 0 + déconnexion forcée (Sony) ; <b>autorisé</b> = ${unlock}/jour. Son <b>Wi-Fi n'est jamais coupé</b> : elle doit rester en ligne pour recevoir le blocage. L'enfant doit jouer <b>connecté à PSN, en ligne</b> : hors-ligne ou sur un profil local, aucun contrôle distant ne s'applique. L'agent ré-applique le blocage (un changement fait dans l'appli Sony est écrasé).</p>
     </div>`;
   main.innerHTML=connCard+macCard;
 }
-function viewTvSettings(){
-  const t=SET.tv||{};
-  $("sub").textContent="Réglages · TV";
-  const istv=x=>/nvidia|shield|tv|t[ée]l[ée]/i.test([x.manufacturer,x.nickname,x.hostname,x.device_type].join(" "));
-  const pick=t.profile_id??(PROFILES.find(p=>/^tv$/i.test(p.name.trim()))||{}).id;
-  const opts=PROFILES.filter(p=>p.system!==1).map(p=>`<option value="${p.id}" ${p.id===pick?"selected":""}>${esc(p.name)}</option>`).join("");
-  main.innerHTML=`<div class="card set">
-      <h3>Fiche(s) réseau de la TV</h3>
-      <p>Appareil(s) traité(s) comme la TV (ex. NVIDIA Shield) : leur fiche affiche le menu « + temps » dans les vues Wi-Fi / Ethernet.</p>
-      ${devRows(t.macs||[],"tvmac",(a,b)=>(istv(b)-istv(a))||(b.active-a.active)||byName(a,b))}
-      <div class="row"><div class="field"><label for="s-tvprof">Planning de la TV</label><select id="s-tvprof">${opts}</select></div></div>
-      <div class="row"><button class="btn primary" data-act="s-tvsave">Enregistrer</button></div>
-      <p>Le planning choisi est appliqué aux fiches cochées. <b>+N</b> (30 min à 3 h) ouvre Internet sur la TV pendant N minutes, quel que soit le planning, en s'ajoutant au temps déjà en cours ; à la fin, la TV revient <b>toute seule</b> à son planning.</p>
-    </div>`;
-}
-function viewPhoneSettings(){
-  const t=SET.phones||{};
-  $("sub").textContent="Réglages · Téléphones";
-  const isphone=x=>/t[ée]l[ée]phone|smartphone|phone|mobile|android|galaxy|xiaomi|redmi|pixel/i.test([x.manufacturer,x.nickname,x.hostname,x.device_type].join(" "));
-  const taken=new Set([...((SET.tv||{}).macs||[]),...((SET.nintendo||{}).macs||[]),...((SET.ps4||{}).macs||[]),...(((SET.protected||{}).macs)||[])]);
-  const sel=new Set(t.macs||[]);
-  const keep=ALLDEV;ALLDEV=ALLDEV.filter(x=>!taken.has(x.mac));
-  const rows=devRows(t.macs||[],"phmac",(a,b)=>(sel.has(b.mac)-sel.has(a.mac))||(isphone(b)-isphone(a))||(b.active-a.active)||byName(a,b));
-  ALLDEV=keep;
-  main.innerHTML=`<div class="card set">
-      <h3>Téléphones des enfants</h3>
-      <p>Fiche(s) réseau traitée(s) comme téléphone d'enfant : leur fiche affiche le menu « + temps » dans les vues Wi-Fi / Ethernet. Les appareils protégés, la TV et les consoles ne sont pas proposés.</p>
+function viewEquipmentSettings(){
+  const S=SET.equipment||[],plats=SET.platforms||[];
+  $("sub").textContent="Réglages · Équipements";
+  const prot=new Set((SET.protected||{}).macs||[]);
+  const card=(e,isNew)=>{
+    const id=e.id||0,other=new Set(S.filter(o=>o.id!==e.id).flatMap(o=>o.macs)),sel=new Set(e.macs||[]);
+    const keep=ALLDEV;ALLDEV=ALLDEV.filter(x=>!prot.has(x.mac)&&!other.has(x.mac));
+    const rows=devRows(e.macs||[],"eqmac-"+id,(a,b)=>(sel.has(b.mac)-sel.has(a.mac))||(b.active-a.active)||byName(a,b));
+    ALLDEV=keep;
+    const popts=PROFILES.map(p=>`<option value="${p.id}" ${p.id===e.profile_id?"selected":""}>${esc(p.name)}</option>`).join("");
+    const fopts=plats.map(p=>`<option value="${p.id}" ${p.id===(e.platform||"none")?"selected":""}>${esc(p.label)}</option>`).join("");
+    const v=e.platform_view;
+    const st=isNew?"":`<p>${e.allowed?"Autorisé":"Coupé"} : ${esc(e.reason)}${v&&v.error?` · <b class="bad-txt">${esc(v.error)}</b>`:""}</p>`;
+    return `<div class="card set">
+      <h3>${isNew?"Nouvel équipement":`<span data-notr>${esc(e.name)}</span>`}</h3>${st}
+      <div class="row"><div class="field"><label for="eq-name-${id}">Nom</label><input type="text" id="eq-name-${id}" maxlength="30" value="${esc(e.name||"")}" placeholder="Ex. Switch, TV du salon, téléphone"></div>
+        <div class="field"><label for="eq-plat-${id}">Plateforme</label><select id="eq-plat-${id}">${fopts}</select></div>
+        <div class="field"><label for="eq-prof-${id}">Planning</label><select id="eq-prof-${id}">${popts}</select></div></div>
+      <p>Fiche(s) réseau de l'équipement (plusieurs possibles : Wi-Fi et dock d'une console, MAC aléatoire et MAC MLO d'un téléphone). Les appareils protégés et ceux d'un autre équipement ne sont pas proposés.</p>
       ${rows}
-      <div class="row"><button class="btn primary" data-act="s-phsave">Enregistrer</button></div>
-      <p>Chaque téléphone garde <b>son planning</b> (onglet Plannings ou menu de sa fiche). <b>+N</b> (30 min, 1 h, 2 h) ouvre Internet sur <b>ce téléphone seulement</b> pendant N minutes, quel que soit son planning, en s'ajoutant au temps déjà en cours ; à la fin, il revient <b>tout seul</b> à son planning. <b>Revenir au planning</b> arrête le temps ajouté tout de suite.</p>
+      <p id="eq-ps4warn-${id}" class="${e.platform==="ps4"?"bad-txt":""}">Plateforme PlayStation 4 : toutes les fiches de l'équipement gardent Internet en permanence (la console doit rester en ligne) ; n'y cochez que la console.</p>
+      <div class="row"><button class="btn primary" data-act="s-eqsave" data-id="${id}">Enregistrer</button>${isNew?`<button class="btn" data-act="s-eqcancel">Annuler</button>`:`<button class="btn danger" data-act="s-eqdel" data-id="${id}" data-driven="${e.platform!=="none"?1:""}">Supprimer</button>`}</div>
     </div>`;
+  };
+  const blank={id:0,name:"",platform:"none",profile_id:(PROFILES.find(p=>p.system===2)||{}).id,macs:[]};
+  main.innerHTML=`<div class="toolbar"><h2>Équipements</h2><button class="btn primary" data-act="s-eqnew">${ICON.plus}Nouvel équipement</button></div>
+    <div class="notice info">${ICON.info}<div>Un <b>équipement</b> regroupe une ou plusieurs fiches réseau, une plateforme (Nintendo Switch, PlayStation 4, ou aucune pour une TV ou un téléphone) et un planning. <b>Autorisé = temps additionnel en cours ou planning ouvert</b>, appliqué à toutes ses fiches (box) et à sa plateforme. <b>+N</b> ouvre jusqu'à une heure donnée (même après minuit), puis le planning reprend la main.</div></div>`
+    +(EQNEW?card(blank,true):"")
+    +(S.length?S.map(e=>card(e,false)).join(""):`<div class="card empty">Aucun équipement.</div>`);
 }
 async function settingsAction(act,b){
   const go=async(method,url,body,msg)=>{b.disabled=true;try{const r=await send(method,url,body);if(r.settings)SET=r.settings;toast(msg);return r}catch(err){toast("Refusé : "+err.message);return null}finally{b.disabled=false}};
@@ -911,14 +910,17 @@ async function settingsAction(act,b){
   if(act==="s-prot"){if(await go("PUT","/api/settings/protected",{macs:checked("prot")},"Appareils protégés enregistrés"))load();return}
   if(act==="s-nlogin"){const r=await go("POST","/api/settings/nintendo/login",{},"Lien de connexion prêt");if(r){NLOGIN=r.result.login_url;viewNintendoSettings()}return}
   if(act==="s-nfinish"){toast("Connexion à Nintendo…");const r=await go("POST","/api/settings/nintendo/login/finish",{url:$("s-npf").value},"Compte Nintendo connecté");if(r){NLOGIN=null;load()}return}
-  if(act==="s-nsave"){const d=$("s-ndev");if(await go("PUT","/api/settings/nintendo",{macs:checked("nmac"),device_id:d?d.value:SET.nintendo.device_id},"Console enregistrée"))load();return}
+  if(act==="s-nsave"){const d=$("s-ndev");if(await go("PUT","/api/settings/nintendo",{device_id:d?d.value:SET.nintendo.device_id},"Console enregistrée"))load();return}
+  if(act==="s-eqnew"){EQNEW=true;editing=true;viewEquipmentSettings();return}
+  if(act==="s-eqcancel"){EQNEW=false;editing=false;viewEquipmentSettings();return}
+  if(act==="s-eqsave"){const id=+b.dataset.id,body={name:$("eq-name-"+id).value,platform:$("eq-plat-"+id).value,profile_id:Number($("eq-prof-"+id).value),macs:checked("eqmac-"+id)};
+    if(await go(id?"PUT":"POST",id?"/api/equipment/"+id:"/api/equipment",body,"Équipement enregistré")){EQNEW=false;editing=false;load()}return}
+  if(act==="s-eqdel"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent=b.dataset.driven?"Confirmer : la console sera bloquée, puis l'équipement supprimé":"Confirmer la suppression";return}
+    if(await go("DELETE","/api/equipment/"+b.dataset.id,null,"Équipement supprimé"))load();return}
   if(act==="s-nout"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent="Confirmer la déconnexion";return}
     if(await go("DELETE","/api/settings/nintendo",null,"Compte Nintendo déconnecté"))load();return}
   if(act==="s-p4connect"){toast("Connexion à PSN…");const r=await go("PUT","/api/settings/ps4/connect",{npsso:$("s-p4npsso").value},"PSN connecté");if(r){PS4CH=(r.result&&r.result.children)||null;if(r.result&&r.result.member)load();else viewPs4Settings()}return}
   if(act==="s-p4select"){const r=await go("PUT","/api/settings/ps4/select",{member_id:$("s-p4child").value},"Compte PS4 choisi");if(r){PS4CH=(r.result&&r.result.children)||PS4CH;load()}return}
-  if(act==="s-tvsave"){const v=$("s-tvprof").value;if(await go("PUT","/api/settings/tv",{macs:checked("tvmac"),profile_id:v?Number(v):null},"TV enregistrée"))load();return}
-  if(act==="s-phsave"){if(await go("PUT","/api/settings/phones",{macs:checked("phmac")},"Téléphones enregistrés"))load();return}
-  if(act==="s-p4save"){if(await go("PUT","/api/settings/ps4",{macs:checked("p4mac")},"Fiches PS4 enregistrées"))load();return}
   if(act==="s-p4out"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent="Confirmer la déconnexion";return}
     if(await go("DELETE","/api/settings/ps4",null,"PSN déconnecté")){PS4CH=null;load()}return}
 }
@@ -990,6 +992,7 @@ function startEdit(btn){
 main.addEventListener("focusin",e=>{if(e.target.classList.contains("pselect"))editing=true});
 main.addEventListener("focusout",e=>{if(e.target.classList.contains("pselect"))editing=false});
 main.addEventListener("change",async e=>{
+  if(e.target.id&&e.target.id.startsWith("eq-plat-")){const w=$("eq-ps4warn-"+e.target.id.slice(8));if(w)w.classList.toggle("bad-txt",e.target.value==="ps4");return}
   if(e.target.id==="jrout"){JROUT=e.target.checked;return viewJournal()}
   if(e.target.id==="pfree"&&editor){syncEditor();editor.always_free=e.target.checked;return viewProfiles()}
   if(editor&&e.target.closest(".range")){syncEditor();return viewProfiles()}
@@ -997,24 +1000,13 @@ main.addEventListener("change",async e=>{
   if(cs){
     const v=cs.value;if(!v)return;
     const label=cs.options[cs.selectedIndex].text;
-    if(cs.dataset.kind==="tv"){
+    if(cs.dataset.kind==="eq"){
       cs.disabled=true;
-      try{TV=await send("PUT",v==="plan"?"/api/tv/cancel":"/api/tv/extra",v==="plan"?{}:{minutes:Number(v.slice(1))});toast("TV : « "+label+" »"+(TV.until?" — Internet ouvert jusqu'à "+tvTime(TV.until):" — retour au planning"))}
-      catch(err){toast("TV : refusé — "+err.message)}
+      try{const r=await send("PUT","/api/equipment/"+cs.dataset.eq+(v==="plan"?"/cancel":"/extra"),v==="plan"?{}:{minutes:Number(v.slice(1))});toast("Équipement « "+r.name+" » : « "+label+" »"+(r.timer_until?" — autorisé jusqu'à "+tvTime(r.timer_until):" — retour au planning"))}
+      catch(err){toast("Équipement : refusé — "+err.message)}
       editing=false;load();return;
     }
-    if(cs.dataset.kind==="phone"){
-      const pm=cs.dataset.mac;cs.disabled=true;
-      try{PH=await send("PUT","/api/phones/"+pm+(v==="plan"?"/cancel":"/extra"),v==="plan"?{}:{minutes:Number(v.slice(1))});const u=(PH.until||{})[pm];toast("Téléphone : « "+label+" »"+(u?" — Internet ouvert jusqu'à "+tvTime(u):" — retour au planning"))}
-      catch(err){toast("Téléphone : refusé — "+err.message)}
-      editing=false;load();return;
-    }
-    const ps=cs.dataset.kind==="ps4",base=ps?"/api/ps4":"/api/nintendo";
-    const [url,body]=v==="plan"?[base+"/end-extra",{}]:v==="block"?[base+"/limit",{minutes:0}]:v==="free"?[base+"/limit",{minutes:null}]:[base+"/extra",{minutes:Number(v.slice(1))}];
-    cs.disabled=true;toast(ps?"Envoi à la PS4…":"Envoi à Nintendo…");
-    try{const r=await send("PUT",url,body);if(ps)PS4={...PS4,...r};else NIN={...NIN,...r};toast(ps?("Console : « "+label+" » envoyé à la PS4"):("Console : « "+label+" » accepté par Nintendo, en attente de la console"))}
-    catch(err){toast("Console : refusé — "+err.message)}
-    editing=false;load();return;
+    return;
   }
   const s=e.target.closest(".pselect");if(!s)return;
   try{await send("PUT","/api/devices/"+s.dataset.mac+"/profile",{profile_id:Number(s.value)});toast("Planning « "+s.options[s.selectedIndex].text.replace(" (par défaut)","")+" » appliqué")}
@@ -1076,8 +1068,8 @@ async function load(auto){
     b.setAttribute("aria-pressed",b.dataset.k===(kind==="eth"?"name":sortBy));
   });
   try{
-    const [pr,ac,ni,p4,tv,ph]=await Promise.all([getJSON("/api/profiles"),getJSON("/api/actions?limit=30"),getJSON("/api/nintendo").catch(()=>({configured:false})),getJSON("/api/ps4").catch(()=>({configured:false})),getJSON("/api/tv").catch(()=>({configured:false})),getJSON("/api/phones").catch(()=>({configured:false,until:{}}))]);
-    PROFILES=pr.profiles;ACTIONS=ac.actions;ENF=ac.enforcement;NIN=ni;PS4=p4;TV=tv;PH=ph;statusChip();
+    const [pr,ac,eq]=await Promise.all([getJSON("/api/profiles"),getJSON("/api/actions?limit=30"),getJSON("/api/equipment").catch(()=>({equipment:[],extra_choices:[]}))]);
+    PROFILES=pr.profiles;ACTIONS=ac.actions;ENF=ac.enforcement;EQ=eq.equipment;EQX=eq.extra_choices;statusChip();
     if(kind==="wifi")await viewWifi();else if(kind==="eth")await viewEth();
     else if(kind==="act")await viewActivity();
     else if(conf==="prof")viewProfiles();else await viewSettings();

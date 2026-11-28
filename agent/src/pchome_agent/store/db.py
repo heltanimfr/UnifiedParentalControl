@@ -82,10 +82,23 @@ CREATE TABLE IF NOT EXISTS presence (   -- rolling connection time per device, i
 CREATE INDEX IF NOT EXISTS presence_hour ON presence(hour);
 CREATE TABLE IF NOT EXISTS extra_grants (   -- « +N » play time granted on a console (to spot added time)
     ts      REAL NOT NULL,
-    console TEXT NOT NULL,              -- 'switch' | 'ps4'
+    console TEXT NOT NULL,              -- 'eq:<id>' (0.21); before: 'switch' | 'ps4' | 'tv' | 'phone'
     minutes INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS extra_grants_ts ON extra_grants(ts);
+CREATE TABLE IF NOT EXISTS equipment (      -- what a child uses: MAC(s), a platform, a planning, a timer (0.21)
+    id             INTEGER PRIMARY KEY,
+    name           TEXT NOT NULL UNIQUE,
+    platform       TEXT NOT NULL DEFAULT 'none',   -- none | nintendo | ps4 (familylink: phase 2)
+    profile_id     INTEGER REFERENCES profiles(id) ON DELETE SET NULL,   -- NULL = « Pas d'internet »
+    timer_until    REAL,                -- added time: allowed until this epoch, whatever the planning
+    platform_state TEXT,                -- last state written to the platform: allowed | blocked | NULL (never)
+    platform_ts    REAL                 -- when it was written
+);
+CREATE TABLE IF NOT EXISTS equipment_macs (
+    mac          TEXT PRIMARY KEY,      -- a network device belongs to one equipment at most
+    equipment_id INTEGER NOT NULL REFERENCES equipment(id) ON DELETE CASCADE
+);
 """
 
 OPEN_NAME = "Pas de restriction"
@@ -240,6 +253,93 @@ class Store:
                 "SELECT ts, console, minutes FROM extra_grants WHERE ts >= ? ORDER BY ts DESC",
                 (since_ts,)).fetchall()
         return [dict(r) for r in rows]
+
+    # -- equipment (0.21): MAC(s) + platform + planning + timer ---------------
+    def equipments(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM equipment ORDER BY name").fetchall()
+            macs: dict[int, list[str]] = {}
+            for r in self._db.execute("SELECT mac, equipment_id FROM equipment_macs ORDER BY mac"):
+                macs.setdefault(r["equipment_id"], []).append(r["mac"])
+        return [{**dict(r), "macs": macs.get(r["id"], [])} for r in rows]
+
+    def equipment(self, eid: int) -> dict[str, Any] | None:
+        return next((e for e in self.equipments() if e["id"] == eid), None)
+
+    def save_equipment(self, eid: int, name: str, platform: str, profile_id: int | None,
+                       macs: list[str]) -> int:
+        """Create (eid == 0) or update an equipment and replace its MAC list.
+        ValueError on a duplicate name or a MAC of another equipment; KeyError if eid is unknown."""
+        with self._lock, self._db:
+            try:
+                if eid == 0:
+                    eid = self._db.execute("INSERT INTO equipment(name, platform, profile_id) VALUES (?,?,?)",
+                                           (name, platform, profile_id)).lastrowid
+                else:
+                    cur = self._db.execute("SELECT platform FROM equipment WHERE id = ?", (eid,)).fetchone()
+                    if not cur:
+                        raise KeyError(eid)
+                    self._db.execute("UPDATE equipment SET name = ?, platform = ?, profile_id = ? WHERE id = ?",
+                                     (name, platform, profile_id, eid))
+                    if cur["platform"] != platform:       # new platform: its state is unknown
+                        self._db.execute("UPDATE equipment SET platform_state = NULL, platform_ts = NULL "
+                                         "WHERE id = ?", (eid,))
+            except sqlite3.IntegrityError as e:
+                raise ValueError(f"un équipement « {name} » existe déjà") from e
+            if macs:
+                marks = ",".join("?" * len(macs))
+                taken = [r["mac"] for r in self._db.execute(
+                    f"SELECT mac FROM equipment_macs WHERE mac IN ({marks}) AND equipment_id != ?", (*macs, eid))]
+                if taken:
+                    raise ValueError(f"déjà dans un autre équipement : {', '.join(taken)}")
+            self._db.execute("DELETE FROM equipment_macs WHERE equipment_id = ?", (eid,))
+            self._db.executemany("INSERT INTO equipment_macs(mac, equipment_id) VALUES (?, ?)",
+                                 [(m, eid) for m in macs])
+            return eid
+
+    def migrate_equipment(self, items: list[dict[str, Any]], phone_grants: list[tuple[float, dict[str, Any]]],
+                          marks: dict[str, str], legacy_key: str, message: str) -> list[int]:
+        """Start-up migration (store/migrate.py), in ONE transaction: the equipment, the marker,
+        the map of the 0.20 « +N » rows ({"switch"|"ps4"|"tv"|"phone": id, "phone_ts": {ts: id}})
+        and the journal line are all written, or none."""
+        ids: list[int] = []
+        legacy: dict[str, Any] = {}
+        now = time.time()
+        with self._lock, self._db:
+            for it in items:
+                eid = self._db.execute(
+                    "INSERT INTO equipment(name, platform, profile_id, timer_until, platform_state, platform_ts) "
+                    "VALUES (?,?,?,?,?,?)", (it["name"], it["platform"], it["profile_id"], it["timer_until"],
+                                             it["platform_state"], it["platform_ts"])).lastrowid
+                self._db.executemany("INSERT INTO equipment_macs(mac, equipment_id) VALUES (?, ?)",
+                                     [(m, eid) for m in it["macs"]])
+                it["id"] = eid
+                ids.append(eid)
+                if it.get("legacy"):
+                    legacy[it["legacy"]] = eid
+            if phone_grants:
+                legacy["phone_ts"] = {f"{ts:.3f}": it["id"] for ts, it in phone_grants}
+            for k, v in {**marks, legacy_key: json.dumps(legacy)}.items():
+                self._db.execute("INSERT INTO settings(key, value, updated_ts) VALUES (?,?,?) "
+                                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                                 "updated_ts = excluded.updated_ts", (k, v, now))
+            self._db.execute("INSERT INTO events(ts, source, level, message) VALUES (?,?,?,?)",
+                             (now, "agent", "info", message))
+        return ids
+
+    def delete_equipment(self, eid: int) -> None:
+        with self._lock, self._db:
+            if self._db.execute("DELETE FROM equipment WHERE id = ?", (eid,)).rowcount != 1:
+                raise KeyError(eid)
+
+    def set_equipment(self, eid: int, **fields: Any) -> None:
+        """Update timer_until, platform_state, platform_ts and/or profile_id."""
+        allowed = {"timer_until", "platform_state", "platform_ts", "profile_id"}
+        if not fields or set(fields) - allowed:
+            raise ValueError(f"champs modifiables : {sorted(allowed)}")
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        with self._lock, self._db:
+            self._db.execute(f"UPDATE equipment SET {cols} WHERE id = ?", (*fields.values(), eid))
 
     def settings(self) -> dict[str, str]:
         with self._lock:

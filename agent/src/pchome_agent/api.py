@@ -36,8 +36,9 @@ class Ctx:
     def __init__(self, protected: frozenset[str] = frozenset(), tz: str = "Europe/Paris",
                  clock=None) -> None:
         self.protected = frozenset(m.lower() for m in protected)
-        self.override = None            # console rule (see enforcer.plan), set by Runtime
-        self.override_until = None      # mac -> estimated end of the open period (epoch) or None
+        self.override = None            # equipment rule (see enforcer.plan), set by Runtime
+        self.override_until = None      # mac -> next change of its equipment (epoch) or None
+        self.equipment_profile = None   # mac -> planning of its equipment, or None (not an equipment)
         self.tz = ZoneInfo(tz)
         self._clock = clock or time.time
 
@@ -54,12 +55,19 @@ def profile_to_dict(p: Profile, devices: int = 0) -> dict[str, Any]:
 
 def _policy(store: Store, ctx: Ctx) -> tuple[dict[int, Profile], dict[str, int], int]:
     profiles = {p.id: p for p in store.profiles()}
-    return profiles, store.assignments(), store.parents_id()
+    assign = store.assignments()
+    if ctx.equipment_profile is not None:          # a device of an equipment follows the equipment's planning
+        for e in store.equipments():
+            for m in e["macs"]:
+                pid = ctx.equipment_profile(m)
+                if pid in profiles:
+                    assign[m] = pid
+    return profiles, assign, store.parents_id()
 
 
 def effective_profile_id(mac: str, assign: dict[str, int], open_id: int, closed_id: int,
                          protected: frozenset[str]) -> int:
-    """Protected -> « Pas de restriction » ; explicit choice -> it ; otherwise -> « Pas d'internet »."""
+    """Protected -> « Pas de restriction » ; equipment or explicit choice -> it ; otherwise -> « Pas d'internet »."""
     if mac in protected:
         return open_id
     return assign.get(mac, closed_id)
@@ -80,9 +88,9 @@ def _enrich(d: dict[str, Any], profiles: dict[int, Profile], assign: dict[str, i
     if rule is not None:
         allowed, reason = rule
         d["desired"] = "free" if allowed else "blocked"
-        d["desired_by"] = "console"
+        d["desired_by"] = "equipment"
         d["desired_reason"] = reason
-        until = ctx.override_until(d["mac"]) if allowed and ctx.override_until else None
+        until = ctx.override_until(d["mac"]) if ctx.override_until else None
         d["desired_until"] = datetime.fromtimestamp(until, ctx.tz).isoformat(timespec="minutes") if until else None
         return d
     d["desired"] = "free" if is_allowed(p, now) else "blocked"
@@ -178,18 +186,39 @@ def build_usage(store: Store, window: str, poll_hosts_s: float = 10.0, retention
         traffic = round(v["total"] * KBPS_TO_BYTES_PER_S) if (v and d["is_wifi"]) else None
         devices.append({**_ident(d), "connected_s": round(seconds), "traffic_bytes": traffic})
     devices.sort(key=lambda i: i["connected_s"], reverse=True)
+    # « +N » grants: per equipment (0.21, console 'eq:<id>'); rows of 0.20 ('switch', 'ps4', 'tv',
+    # 'phone') are kept as they are and counted on the equipment the migration made of them.
     added: dict[str, dict[str, int]] = {"switch": {"minutes": 0, "count": 0},
                                         "ps4": {"minutes": 0, "count": 0},
                                         "tv": {"minutes": 0, "count": 0},
                                         "phone": {"minutes": 0, "count": 0}}
+    try:
+        legacy = json.loads(store.settings().get("equipment_legacy") or "{}")
+    except ValueError:
+        legacy = {}
+    eqs = {e["id"]: e for e in store.equipments()}
+    per_eq = {eid: {"id": eid, "name": e["name"], "platform": e["platform"], "minutes": 0, "count": 0}
+              for eid, e in eqs.items()}
+    total = 0
     for g in store.grants_since(since_ts):
-        a = added.get(g["console"])
-        if a is not None:
-            a["minutes"] += int(g["minutes"])
-            a["count"] += 1
+        label, minutes = g["console"], int(g["minutes"])
+        total += minutes
+        a = added.setdefault(label, {"minutes": 0, "count": 0})
+        a["minutes"] += minutes
+        a["count"] += 1
+        if label.startswith("eq:") and label[3:].isdigit():
+            eid = int(label[3:])
+        elif label == "phone" and f"{g['ts']:.3f}" in (legacy.get("phone_ts") or {}):
+            eid = legacy["phone_ts"][f"{g['ts']:.3f}"]            # 0.20 phone grant matched at migration
+        else:
+            eid = legacy.get(label)
+        if eid in per_eq:
+            per_eq[eid]["minutes"] += minutes
+            per_eq[eid]["count"] += 1
     return {"window": window, "generated_at": now, "window_seconds": window_s,
             "traffic_window_s": traffic_s, "traffic_capped": window_s > retention_s,
-            "devices": devices, "added": added}
+            "devices": devices, "added": added, "added_total": total,
+            "equipment": sorted(per_eq.values(), key=lambda e: e["name"])}
 
 
 def build_profiles(store: Store, ctx: Ctx | None = None) -> list[dict[str, Any]]:
@@ -245,6 +274,12 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
             return {"configured": False}
         return {**nintendo().status(), "macs": sorted(runtime.nintendo_macs)}
 
+    def equipment_view() -> dict[str, Any]:
+        if runtime is None:
+            return {"equipment": [], "extra_choices": []}
+        from .equipment import EXTRA_CHOICES
+        return {"equipment": runtime.equipment_status(), "extra_choices": list(EXTRA_CHOICES)}
+
     def ps4():
         p = runtime.ps4 if runtime else None
         return p if p is not None and p.configured else None
@@ -256,24 +291,16 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
 
     def devices(link: str | None) -> list[dict[str, Any]]:
         devs = build_devices(store, link, ctx)
-        nmacs = runtime.nintendo_macs if nintendo() else frozenset()
-        pmacs = runtime.ps4_macs if ps4() else frozenset()
-        tmacs = runtime.tv_macs if runtime else frozenset()
-        phmacs = runtime.phone_macs if runtime else frozenset()
+        eqs = {m: e for e in store.equipments() for m in e["macs"]} if runtime is not None else {}
         acl = getattr(collector, "mac_filter", None)
         for d in devs:
-            d["console"] = ("nintendo" if d["mac"] in nmacs else "ps4" if d["mac"] in pmacs
-                            else "tv" if d["mac"] in tmacs else "phone" if d["mac"] in phmacs else False)
+            e = eqs.get(d["mac"])
+            d["equipment"] = e["id"] if e else None            # the card shows the equipment's control
+            d["platform"] = e["platform"] if e else None
             # Wi-Fi MAC filtering: "allowed" / "denied", None when off or not read (Ethernet: not concerned)
             d["mac_filter"] = (("allowed" if d["mac"] in acl["macs"] else "denied")
                                if acl and acl["enable"] and d["is_wifi"] else None)
         return devs
-
-    def open_console_first() -> None:
-        """The console only gets a Nintendo change while online: open its Internet before sending it."""
-        runtime.console_changing()
-        if enforcer is not None:
-            enforcer.poke()
 
     def settings_view() -> dict[str, Any]:
         out = runtime.public()
@@ -406,10 +433,8 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                     return self._json(200, nintendo_status())
                 if url.path == "/api/ps4":
                     return self._json(200, ps4_status())
-                if url.path == "/api/tv":
-                    return self._json(200, runtime.tv_status() if runtime else {"configured": False})
-                if url.path == "/api/phones":
-                    return self._json(200, runtime.phone_status() if runtime else {"configured": False})
+                if url.path == "/api/equipment":
+                    return self._json(200, equipment_view())
                 if url.path == "/api/journal":
                     limit = min(int(q.get("limit", "200")), 1000)
                     return self._json(200, {"journal": build_journal(store, limit, q.get("routine") == "1")})
@@ -449,6 +474,12 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                 if parts[3:] == ["login", "finish"]:
                     return self._json(*settings_call(runtime.nintendo_login_finish, body.get("url")))
                 return self._json(404, {"error": "not found"})
+            if parts == ["api", "equipment"] and runtime is not None:
+                try:
+                    res = runtime.save_equipment(0, self._body())
+                except (ValueError, TypeError) as e:
+                    return self._json(400, {"error": str(e)})
+                return self._json(201, res)
             if parts != ["api", "profiles"]:
                 return self._json(404, {"error": "not found"})
             try:
@@ -488,20 +519,7 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                 if parts[2] == "protected":
                     return self._json(*settings_call(runtime.update_protected, body.get("macs")))
                 if parts[2] == "nintendo":
-                    return self._json(*settings_call(runtime.update_nintendo, body.get("macs", []),
-                                                     body.get("device_id")))
-                if parts[2] == "ps4":
-                    return self._json(*settings_call(runtime.update_ps4, body.get("macs", [])))
-                if parts[2] == "tv":
-                    code, res = settings_call(runtime.update_tv, body.get("macs", []), body.get("profile_id"))
-                    if code == 200 and enforcer is not None:
-                        enforcer.poke()
-                    return self._json(code, res)
-                if parts[2] == "phones":
-                    code, res = settings_call(runtime.update_phones, body.get("macs", []))
-                    if code == 200 and enforcer is not None:
-                        enforcer.poke()
-                    return self._json(code, res)
+                    return self._json(*settings_call(runtime.update_nintendo, body.get("device_id")))
                 return self._json(404, {"error": "not found"})
             # /api/settings/ps4/connect {npsso} : connect PSN (Family Manager), list children
             if parts == ["api", "settings", "ps4", "connect"] and runtime is not None:
@@ -517,102 +535,34 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                 if enforcer is not None:
                     enforcer.poke()
                 return self._json(200, {**res, "macs": sorted(runtime.nintendo_macs)})
-            # /api/nintendo/end-extra : stop the « +N » now (back to blocked, as at its end)
-            if parts == ["api", "nintendo", "end-extra"]:
-                if nintendo() is None:
-                    return self._json(404, {"error": "Nintendo console not configured"})
+            # /api/equipment/<id> : change it ; /api/equipment/<id>/(extra|cancel|profile) : « +N »,
+            # back to the planning now, or its planning (from the device card)
+            if len(parts) in (3, 4) and parts[:2] == ["api", "equipment"] and parts[2].isdigit() and runtime is not None:
+                eid = int(parts[2])
+                action = parts[3] if len(parts) == 4 else None
+                if eid == 0:                              # creation is POST /api/equipment only
+                    return self._json(404, {"error": "équipement inconnu"})
                 try:
-                    open_console_first()
-                    res = nintendo().end_extra()
-                    if enforcer is not None:
-                        enforcer.poke()
-                    return self._json(200, {**res, "macs": sorted(runtime.nintendo_macs)})
-                except ValueError as e:
+                    if action is None:
+                        res = runtime.save_equipment(eid, body)
+                    elif action == "extra":
+                        res = runtime.equipment_add(eid, body.get("minutes"))
+                    elif action == "cancel":
+                        res = runtime.equipment_cancel(eid)
+                    elif action == "profile":
+                        res = runtime.set_equipment_profile(eid, body.get("profile_id"))
+                    else:
+                        return self._json(404, {"error": "not found"})
+                except KeyError:
+                    return self._json(404, {"error": "équipement inconnu"})
+                except (ValueError, TypeError) as e:
                     return self._json(400, {"error": str(e)})
-                except Exception as e:          # Nintendo refused or unreachable
-                    if enforcer is not None:
-                        enforcer.poke()
-                    return self._json(502, {"error": f"Nintendo : {e}"})
-            # /api/nintendo/extra  {"minutes": 1..60}: play time from now, today only
-            if parts == ["api", "nintendo", "extra"]:
-                if nintendo() is None:
-                    return self._json(404, {"error": "Nintendo console not configured"})
-                try:
-                    open_console_first()
-                    res = nintendo().add_time(body.get("minutes"))
-                    store.record_grant("switch", int(body.get("minutes")))
-                    if enforcer is not None:
-                        enforcer.poke()          # open Internet now, the console must fetch the grant
-                    return self._json(200, {**res, "macs": sorted(runtime.nintendo_macs)})
-                except ValueError as e:
-                    return self._json(400, {"error": str(e)})
-                except Exception as e:          # Nintendo refused or unreachable
-                    if enforcer is not None:
-                        enforcer.poke()
-                    return self._json(502, {"error": f"Nintendo : {e}"})
-            # /api/nintendo/limit  {"minutes": 0 (blocked) | 1..360 | null (no limit)}
-            if parts == ["api", "nintendo", "limit"]:
-                if nintendo() is None:
-                    return self._json(404, {"error": "Nintendo console not configured"})
-                minutes = body.get("minutes")
-                if isinstance(minutes, bool) or not (minutes is None or isinstance(minutes, int)):
-                    return self._json(400, {"error": "minutes must be an integer or null"})
-                try:
-                    open_console_first()
-                    res = nintendo().set_limit(minutes)
-                    if enforcer is not None:
-                        enforcer.poke()
-                    return self._json(200, {**res, "macs": sorted(runtime.nintendo_macs)})
-                except ValueError as e:
-                    return self._json(400, {"error": str(e)})
-                except Exception as e:          # Nintendo refused or unreachable
-                    if enforcer is not None:
-                        enforcer.poke()
-                    return self._json(502, {"error": f"Nintendo : {e}"})
-            # /api/tv/(extra|cancel) : « +N » Internet on the TV, or back to its planning now
-            if len(parts) == 3 and parts[:2] == ["api", "tv"] and parts[2] in ("extra", "cancel") and runtime is not None:
-                try:
-                    res = runtime.tv_add(body.get("minutes")) if parts[2] == "extra" else runtime.tv_cancel()
-                except ValueError as e:
-                    return self._json(400, {"error": str(e)})
-                if enforcer is not None:
-                    enforcer.poke()
                 return self._json(200, res)
-            # /api/phones/<mac>/(extra|cancel) : « +N » Internet on one child's phone, or back to its planning now
-            if (len(parts) == 4 and parts[:2] == ["api", "phones"] and parts[3] in ("extra", "cancel")
-                    and runtime is not None):
-                try:
-                    res = (runtime.phone_add(parts[2], body.get("minutes")) if parts[3] == "extra"
-                           else runtime.phone_cancel(parts[2]))
-                except ValueError as e:
-                    return self._json(400, {"error": str(e)})
-                if enforcer is not None:
-                    enforcer.poke()
-                return self._json(200, res)
-            # /api/ps4/(limit|extra|end-extra|cancel-wait) : drive the child's PSN play-time limit
-            if len(parts) == 3 and parts[:2] == ["api", "ps4"] and parts[2] in ("limit", "extra", "end-extra",
-                                                                               "cancel-wait"):
+            # /api/ps4/cancel-wait : stop waiting for a PSN command (states are written by the agent)
+            if parts == ["api", "ps4", "cancel-wait"]:
                 if ps4() is None:
                     return self._json(404, {"error": "PS4 not configured"})
-                action = parts[2]
-                try:
-                    if action == "limit":
-                        minutes = body.get("minutes")
-                        if isinstance(minutes, bool) or not (minutes is None or isinstance(minutes, int)):
-                            return self._json(400, {"error": "minutes must be an integer or null"})
-                        res = ps4().set_limit(minutes)
-                    elif action == "extra":
-                        res = ps4().add_time(body.get("minutes"))
-                        store.record_grant("ps4", int(body.get("minutes")))
-                    elif action == "end-extra":
-                        res = ps4().end_extra()
-                    else:
-                        res = ps4().cancel_wait()
-                    return self._json(200, {**res, "macs": sorted(runtime.ps4_macs)})
-                except ValueError as e:
-                    return self._json(400, {"error": str(e)})
-                except Exception as e:          # PSN refused or unreachable
-                    return self._json(502, {"error": f"PS4 : {e}"})
+                return self._json(200, {**ps4().cancel_wait(), "macs": sorted(runtime.ps4_macs)})
             # /api/devices/<mac>/(nickname|profile)
             if len(parts) == 4 and parts[:2] == ["api", "devices"] and parts[3] in ("nickname", "profile"):
                 mac = parts[2].lower()
@@ -633,6 +583,13 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                 pid = body.get("profile_id")
                 if pid is not None and not isinstance(pid, int):
                     return self._json(400, {"error": "profile_id must be an integer or null"})
+                eq = next((e for e in store.equipments() if mac in e["macs"]), None) if runtime else None
+                if eq is not None:                       # a device of an equipment: the equipment's planning
+                    try:
+                        res = runtime.set_equipment_profile(eq["id"], pid)
+                    except ValueError as e:
+                        return self._json(400, {"error": str(e)})
+                    return self._json(200, {"mac": mac, "profile_id": res["profile_id"], "equipment": eq["id"]})
                 try:
                     store.assign(mac, pid)
                 except KeyError:
@@ -649,6 +606,12 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
                 return self._json(*settings_call(runtime.nintendo_logout))
             if parts == ["api", "settings", "ps4"] and runtime is not None:
                 return self._json(*settings_call(runtime.ps4_logout))
+            if len(parts) == 3 and parts[:2] == ["api", "equipment"] and parts[2].isdigit() and runtime is not None:
+                try:
+                    runtime.delete_equipment(int(parts[2]))
+                except KeyError:
+                    return self._json(404, {"error": "équipement inconnu"})
+                return self._json(200, {"deleted": int(parts[2])})
             if not (len(parts) == 3 and parts[:2] == ["api", "profiles"] and parts[2].isdigit()):
                 return self._json(404, {"error": "not found"})
             try:

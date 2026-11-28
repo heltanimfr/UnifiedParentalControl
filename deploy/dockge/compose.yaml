@@ -2,7 +2,7 @@
 # Les réglages (dont le mot de passe de la box) sont dans le .env de la stack, éditable dans Dockge.
 services:
   pchome-agent:
-    image: pchome-agent:${PCHOME_VERSION:-0.20.1}
+    image: pchome-agent:${PCHOME_VERSION:-0.21.0}
     container_name: pchome-agent
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -24,8 +24,9 @@ services:
       NINTENDO_MAC: ${NINTENDO_MAC:-}
       NINTENDO_DEVICE_ID: ${NINTENDO_DEVICE_ID:-}
       # PlayStation : contrôle parental via le cloud Sony Family (npsso du gestionnaire de
-      # famille + compte enfant, saisis dans l'onglet Réglages → stockés en base). Ici, seulement
-      # la ou les MAC de la PS4 (pour afficher le contrôle sur sa fiche) et la limite « Débloquer ».
+      # famille + compte enfant, saisis dans l'onglet Réglages → stockés en base). NINTENDO_MAC et
+      # PS4_MAC ne servent qu'une fois, à créer les équipements au premier démarrage de la 0.21
+      # (ensuite : Réglages → Équipements). PS4_UNLOCK_MIN : limite par jour quand la PS4 est autorisée.
       PS4_MAC: ${PS4_MAC:-}
       PS4_UNLOCK_MIN: ${PS4_UNLOCK_MIN:-240}
       TIMEZONE: ${TIMEZONE:-Europe/Paris}

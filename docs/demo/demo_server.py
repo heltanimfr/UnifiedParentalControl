@@ -42,46 +42,44 @@ class Enforcer:
 
 
 class Switch:
+    """Simulated Nintendo account: the reading follows what the agent writes."""
     configured, waiting = True, False
 
     def __init__(self):
-        self.mode = {"mode": "blocked"}
+        self.limit = 0
 
     def apply(self, token, device_id):
         pass
 
     def status(self):
-        now = time.time()
-        return {"configured": True, "mode": self.mode["mode"], "last_ok_ts": now, "last_error": None,
-                "command": None, "choices": [0, None], "extra_choices": [15, 30, 60, 120, 180],
-                "console": {"name": "Switch", "limit_min": 0, "played_min": 52, "remaining_min": 0,
-                            "ends_at": None, "blocked": True}}
+        return {"configured": True, "last_ok_ts": time.time(), "last_error": None, "command": None,
+                "console": {"name": "Switch", "limit_min": self.limit, "played_min": 52}}
 
-    def set_limit(self, minutes):
-        self.mode = {"mode": "blocked" if minutes == 0 else "unlocked"}
+    def set_allowed(self, allowed):
+        self.limit = None if allowed else 0
         return self.status()
-
-    def add_time(self, minutes):
-        self.mode = {"mode": "extra"}
-        return self.status()
-
-    def end_extra(self):
-        return self.set_limit(0)
 
 
 class PS4:
+    """Simulated PSN account (child « Bob »)."""
     configured, waiting = True, False
+
+    def __init__(self):
+        self.limit = 240
 
     def apply(self):
         pass
 
     def status(self):
-        return {"configured": True, "connected": True, "needs_reconnect": False, "mode": "unlocked",
-                "extra_active": False, "unlock_min": 240, "last_ok_ts": time.time(), "last_error": None,
-                "command": None, "choices": [0, None], "extra_choices": [30, 60, 120],
-                "playable_until": time.time() + 95 * 60,
-                "child": {"name": "Bob", "online_id": "bob_demo", "limit_min": 240, "used_min": 145,
-                          "remaining_min": 95, "on_limit": "FORCE_LOGOUT"}}
+        return {"configured": True, "connected": True, "needs_reconnect": False, "unlock_min": 240,
+                "last_ok_ts": time.time(), "last_error": None, "command": None,
+                "playable_until": time.time() + 95 * 60 if self.limit else None,
+                "child": {"name": "Bob", "online_id": "bob_demo", "limit_min": self.limit, "used_min": 145,
+                          "remaining_min": max(0, self.limit - 145), "on_limit": "FORCE_LOGOUT"}}
+
+    def set_allowed(self, allowed, today_min=None):
+        self.limit = (today_min or 240) if allowed else 0
+        return self.status()
 
 
 def seed() -> tuple[Store, Runtime]:
@@ -109,24 +107,25 @@ def seed() -> tuple[Store, Runtime]:
     ctx = Ctx()
     r = Runtime(Config.from_env(env), store, Box(), ctx, Enforcer(), Switch(), PS4())
     r.apply_all()
-    r.update_nintendo([by_name["device-12"], by_name["device-02"]], None)
-    r.update_ps4([by_name["device-00"]])
-    r.update_tv([by_name["device-01"], by_name["device-15"]], tv)
-    r.update_phones([by_name["device-13"], by_name["device-14"]])
-    r.phone_add(by_name["device-13"], 60)
+    switch = r.store.equipments()[0]["id"]                  # migrated from NINTENDO_MAC
+    r.save_equipment(switch, {"name": "Switch", "platform": "nintendo", "profile_id": store.closed_id(),
+                              "macs": [by_name["device-12"], by_name["device-02"]]})
+    r.equipment_add(switch, 30)
+    ps4 = next(e["id"] for e in r.store.equipments() if e["platform"] == "ps4")
+    r.save_equipment(ps4, {"name": "PS4", "platform": "ps4", "profile_id": school, "macs": [by_name["device-00"]]})
+    r.save_equipment(0, {"name": "TV", "profile_id": tv, "macs": [by_name["device-01"], by_name["device-15"]]})
+    alice = r.save_equipment(0, {"name": "Phone Alice", "profile_id": school, "macs": [by_name["device-13"]]})
+    r.save_equipment(0, {"name": "Phone Bob", "profile_id": school, "macs": [by_name["device-14"]]})
+    r.equipment_add(alice["id"], 60)
+    r.sync_platforms()
     hour = int(now // 3600)
     for h in range(hour - 30, hour + 1):
         store.add_presence(h, {by_name["device-13"]: 1500, by_name["device-14"]: 900,
                                by_name["device-01"]: 600 if h % 24 in (18, 19, 20) else 0,
                                by_name["device-05"]: 1200 if h % 24 in (17, 18, 19) else 0})
-    store.record_grant("switch", 30, now - 7200)
-    store.record_grant("tv", 60, now - 3 * 3600)
-    store.record_grant("phone", 60, now - 600)
-    for dt, src, lvl, msg in ((5400, "switch", "info", "mode de la console : bloquée (Internet coupé)"),
+    for dt, src, lvl, msg in ((5400, "switch", "ok", "Switch : bloqué (planning Pas d'internet), Nintendo Switch : limite 0"),
                               (3600, "ps4", "ok", "« Débloquer » appliqué sur PSN"),
-                              (1200, "tv", "ok", "TV : +60 min, Internet ouvert jusqu'à 21:30"),
-                              (600, "phone", "ok", "téléphone Phone Alice : +60 min"),
-                              (60, "agent", "info", "réglages : 2 téléphone(s) d'enfant")):
+                              (1200, "equipment", "ok", "TV : +60 min, autorisé jusqu'à 21:30")):
         store.record_event(src, lvl, msg, now - dt)
     return store, r
 

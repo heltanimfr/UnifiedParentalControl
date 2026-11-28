@@ -12,15 +12,16 @@ reach it, so the PS4 no longer takes part in the box Internet rule. Requirement:
 child must play **signed in to this PSN account, online** (offline / local-profile play
 is outside any remote control — same wall as every other lever).
 
-Modes (stored in the database, survive restarts):
- - blocked  : daily limit 0 -> no play (and today's allowance cleared at once)
- - unlocked : daily limit UNLOCK_MIN (default 4 h)
- - « +N »   : add N minutes to *today* on top of the baseline (set via add_time)
+Since 0.21 the PS4 is an equipment (equipment.py): the agent computes allowed / blocked from
+its planning and timer and writes it here only when it changes (set_allowed):
+ - blocked : daily limit 0 + FORCE_LOGOUT -> no play (and today's allowance cleared at once)
+ - allowed : daily limit UNLOCK_MIN (default 4 h) + FORCE_LOGOUT
+The « +N » is the equipment's timer (clock time): allowed until its end, then blocked.
 
-The service runs in a thread. A poll loop refreshes the token, reads today's usage for
-the page, and **re-applies** the intended daily limit + FORCE_LOGOUT, so a change made
-elsewhere (the official Sony app, or a child who grabbed the phone) is reverted within
-one cycle. The cost: the parent drives everything from pc-home, not the Sony app.
+The service runs in a thread. A poll loop refreshes the token and reads today's usage for
+the page and for the agent, which re-asserts « blocked » when the limit read is no longer 0
+(a change made elsewhere, the Sony app or a child with the phone, is reverted within one
+cycle). The cost: the parent drives everything from pc-home, not the Sony app.
 """
 from __future__ import annotations
 
@@ -29,16 +30,12 @@ import logging
 import re
 import threading
 import time
-from datetime import datetime
 from typing import Any, Callable
-from zoneinfo import ZoneInfo
 
 log = logging.getLogger(__name__)
 
-MODES = ("blocked", "unlocked", "extra")
-EXTRA_CHOICES = (30, 60, 120)          # « +N » minutes added to today
-DEFAULT_UNLOCK_MIN = 240               # « Débloquer » = 4 h / day
-ENFORCE_EVERY_S = 900                  # re-assert / read usage every 15 min (background)
+DEFAULT_UNLOCK_MIN = 240               # allowed = 4 h / day
+ENFORCE_EVERY_S = 900                  # read usage every 15 min (background)
 DISPLAY_FRESH_S = 60                   # when the page asks and the view is older, refresh now
 WAITING = ("sending",)
 LIMIT_QUANTUM_MIN = 15                 # Sony quantises daily limits to 15 min
@@ -114,8 +111,6 @@ class PS4Service:
                  timezone: str = "Europe/Paris", refresh_s: float = ENFORCE_EVERY_S,
                  tokens_get: Callable[[], dict | None] | None = None,
                  tokens_set: Callable[[dict | None], None] | None = None,
-                 mode_get: Callable[[], dict | None] | None = None,
-                 mode_set: Callable[[dict], None] | None = None,
                  on_event: Callable[[str, str], None] | None = None) -> None:
         self._member_id = member_id
         self._account_id = account_id
@@ -126,8 +121,6 @@ class PS4Service:
         self._refresh_s = refresh_s
         self._tokens_get = tokens_get or (lambda: None)
         self._tokens_set = tokens_set or (lambda t: None)
-        self._mode_get = mode_get or (lambda: None)
-        self._mode_set = mode_set or (lambda m: None)
         self._event = on_event or (lambda level, msg: None)
         self._lock = threading.Lock()
         self._op_lock = threading.Lock()      # one Sony call at a time
@@ -139,6 +132,7 @@ class PS4Service:
         self.last_error: str | None = None
         self.needs_reconnect = False
         self.command: dict[str, Any] | None = None
+        self._last_fail: tuple[str, str | None] | None = None   # (label, error): one journal line per error
 
     # lifecycle ----------------------------------------------------------
     def start(self) -> None:
@@ -149,35 +143,35 @@ class PS4Service:
         self._wake.set()
 
     # page side ----------------------------------------------------------
-    def status(self) -> dict[str, Any]:
+    def refresh(self) -> None:
+        """Read Sony now (non-blocking)."""
+        self._wake.set()
+
+    def status(self, wake: bool = True) -> dict[str, Any]:
         # If the page asks and the cached view is stale, wake the loop to refresh now
         # (non-blocking: the next poll of /api/ps4, ~10 s later, carries fresh data).
-        if self.last_ok_ts is None or time.time() - self.last_ok_ts > DISPLAY_FRESH_S:
+        # The agent's own sync reads with wake=False: Sony is then read every 15 min only.
+        if wake and (self.last_ok_ts is None or time.time() - self.last_ok_ts > DISPLAY_FRESH_S):
             self._wake.set()
         with self._lock:
-            m = self._mode_get() or {}
             child = dict(self._state) if self._state else {
                 "name": self._name, "online_id": self._online_id,
                 "limit_min": None, "used_min": 0, "remaining_min": None, "on_limit": None}
             # « jouable jusqu'à » : fin estimée du temps du jour, à partir du dernier relevé.
             playable_until = None
             rem, lim = child.get("remaining_min"), child.get("limit_min")
-            if m.get("mode") != "blocked" and lim not in (None, 0) and rem and rem > 0:
+            if lim not in (None, 0) and rem and rem > 0:
                 playable_until = (self.last_ok_ts or time.time()) + rem * 60
             return {
                 "configured": True,
                 "connected": True,
                 "needs_reconnect": self.needs_reconnect,
-                "mode": m.get("mode"),
-                "extra_active": self._extra_active(m),
                 "child": child,
                 "playable_until": playable_until,
                 "unlock_min": self._unlock_min,
                 "last_ok_ts": self.last_ok_ts,
                 "last_error": self.last_error,
                 "command": dict(self.command) if self.command else None,
-                "choices": [0, None],
-                "extra_choices": list(EXTRA_CHOICES),
             }
 
     @property
@@ -185,23 +179,15 @@ class PS4Service:
         with self._lock:
             return bool(self.command and self.command["status"] in WAITING)
 
-    def _today(self) -> str:
-        return datetime.now(ZoneInfo(self._tz)).date().isoformat()
-
-    def _save_mode(self, mode: str, **extra: Any) -> None:
-        m = {"mode": mode, "day": self._today(), "ts": time.time(), **extra}
-        self._mode_set(m)
-        self._event("info", "mode de la PS4 : " + {
-            "blocked": "bloquée (plus de temps de jeu)",
-            "unlocked": f"débloquée ({self._unlock_min // 60} h/jour)",
-            "extra": "temps ajouté pour aujourd'hui"}[mode])
-
     def _begin(self, label: str) -> None:
         with self._lock:
             c = self.command
             if c and c["status"] in WAITING:
                 raise PS4Busy(f"« {c['label']} » est encore en cours d'envoi : réessayer dans un instant")
-            self._event("info", f"« {label} » : envoi à PSN")
+            if self._last_fail and self._last_fail[0] == label:      # same command retried after a refusal
+                log.info("ps4: « %s » sent again", label)
+            else:
+                self._event("info", f"« {label} » : envoi à PSN")
             self.command = {"label": label, "status": "sending",
                             "sent_ts": time.time(), "done_ts": None, "error": None}
 
@@ -212,10 +198,15 @@ class PS4Service:
             label = self.command["label"]
             if ok:
                 self.command.update(status="done", done_ts=time.time())
+                self._last_fail = None
                 self._event("ok", f"« {label} » appliqué sur PSN")
             else:
                 self.command.update(status="failed", error=error, done_ts=time.time())
-                self._event("error", f"« {label} » en échec : {error}")
+                if self._last_fail == (label, error):
+                    log.warning("ps4: « %s » failed again: %s", label, error)
+                else:
+                    self._event("error", f"« {label} » en échec : {error}")
+                self._last_fail = (label, error)
 
     def cancel_wait(self) -> dict[str, Any]:
         with self._lock:
@@ -225,56 +216,31 @@ class PS4Service:
         return self.status()
 
     # commands -----------------------------------------------------------
-    def set_limit(self, minutes: int | None) -> dict[str, Any]:
-        """0 = blocked (daily 0 + today cleared), None = unlocked (daily UNLOCK_MIN)."""
+    def set_limit(self, minutes: int | None, today_min: int | None = None) -> dict[str, Any]:
+        """0 = blocked (daily 0 + today cleared), None = unlocked (daily UNLOCK_MIN; with today_min,
+        today's override set to it, else cleared)."""
         if minutes == 0:
             self._begin("Bloquer")
             try:
                 self._run(lambda c, m: self._apply_block(c, m))
             except PS4Error as e:
                 self._end(False, str(e)); raise
-            self._save_mode("blocked")
         elif minutes is None:
             self._begin("Débloquer")
             try:
-                self._run(lambda c, m: self._apply_unlock(c, m))
+                self._run(lambda c, m: self._apply_unlock(c, m, today_min))
             except PS4Error as e:
                 self._end(False, str(e)); raise
-            self._save_mode("unlocked")
         else:
             raise ValueError("limite directe non gérée : utiliser Bloquer, Débloquer ou « +N »")
         self._end(True)
         self._wake.set()
         return self.status()
 
-    def _extra_active(self, m: dict) -> bool:
-        """A « +N » given today is still in force (extra mode, or bonus on top of « débloquée »)."""
-        if m.get("day") != self._today():
-            return False
-        return m.get("mode") == "extra" or (m.get("mode") == "unlocked" and bool(m.get("bonus_min")))
-
-    def end_extra(self) -> dict[str, Any]:
-        """« Arrêter le temps ajouté » : back to the state before the « +N » (blocked, or the
-        daily allowance of « débloquée » without today's bonus)."""
-        m = self._mode_get() or {}
-        if not self._extra_active(m):
-            raise ValueError("aucun temps ajouté en cours sur la PS4")
-        self._event("info", "temps ajouté arrêté depuis la page")
-        return self.set_limit(0 if m.get("mode") == "extra" else None)
-
-    def add_time(self, minutes: int) -> dict[str, Any]:
-        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 24 * 60:
-            raise ValueError("minutes doit être un entier entre 1 et 1440")
-        self._begin(f"+{minutes} min")
-        try:
-            self._run(lambda c, m: c.add_time(m, minutes * 60))
-        except PS4Error as e:
-            self._end(False, str(e)); raise
-        base = (self._mode_get() or {}).get("mode") or "blocked"
-        self._save_mode("extra" if base != "unlocked" else "unlocked", bonus_min=minutes)
-        self._end(True)
-        self._wake.set()
-        return self.status()
+    def set_allowed(self, allowed: bool, today_min: int | None = None) -> dict[str, Any]:
+        """The equipment's state: allowed = UNLOCK_MIN per day (and, during a « +N », today's
+        override = today_min: played + time left), blocked = limit 0 + FORCE_LOGOUT."""
+        return self.set_limit(None if allowed else 0, today_min if allowed else None)
 
     # network side -------------------------------------------------------
     def _client(self):
@@ -337,14 +303,17 @@ class PS4Service:
         await c.set_daily_limit(member.member_id, 0)
         await c.set_today_limit(member, 0)     # cut today's allowance right away
 
-    async def _apply_unlock(self, c, member):
+    async def _apply_unlock(self, c, member, today_min: int | None = None):
         await c.set_on_limit_action(member.member_id, "FORCE_LOGOUT")
         await c.set_daily_limit(member.member_id, self._unlock_min * 60)
-        await c.set_today_limit(member, 0)     # clear any override -> back to the schedule
+        # « +N »: today's override covers the time played + the time left on the timer;
+        # otherwise clear any override -> back to the daily allowance
+        await c.set_today_limit(member, (today_min or 0) * 60)
 
     # enforce loop -------------------------------------------------------
-    def _poll_and_enforce(self) -> None:
-        mode = (self._mode_get() or {}).get("mode")
+    def _poll(self) -> None:
+        """Reads today's limit and usage. Re-asserting « blocked » is the agent's job (runtime):
+        it compares this reading with the equipment's state and writes again when they differ."""
 
         async def work(c, member):
             pt = await c.get_playtime(member.identity.account_id)
@@ -353,18 +322,6 @@ class PS4Service:
                 self._state = snap
                 self.last_ok_ts = time.time()
                 self.last_error = None
-            # Only « Bloquée » is re-asserted: if time was given back elsewhere (the Sony app,
-            # a child with the phone), re-block. « Débloquée » / « +N » are permissive or a
-            # deliberate grant, set once on the action — we don't fight today's override there.
-            if mode != "blocked":
-                return
-            cur = snap.get("limit_min") if snap else None
-            if cur != 0:
-                await c.set_on_limit_action(member.member_id, "FORCE_LOGOUT")
-                await c.set_daily_limit(member.member_id, 0)
-                await c.set_today_limit(member, 0)
-                self._event("info", f"ré-application : blocage rétabli (limite était "
-                                    f"{cur if cur is not None else '?'} min)")
         try:
             self._run(lambda c, m: work(c, m))
         except PS4NeedReconnect as e:
@@ -380,7 +337,7 @@ class PS4Service:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                self._poll_and_enforce()
+                self._poll()
             except Exception as e:                 # never let the thread die
                 log.warning("ps4: enforce failed: %s", e)
             self._wake.wait(timeout=self._refresh_s)
@@ -402,8 +359,6 @@ class PS4Manager:
         self.tokens_set: Callable[[dict | None], None] | None = None
         self.member_get: Callable[[], dict | None] | None = None   # {member_id, account_id, name, online_id}
         self.member_set: Callable[[dict | None], None] | None = None
-        self.mode_get: Callable[[], dict | None] | None = None
-        self.mode_set: Callable[[dict], None] | None = None
         self.on_event: Callable[[str, str], None] | None = None
 
     def apply(self) -> None:
@@ -419,8 +374,7 @@ class PS4Manager:
                     member["member_id"], member.get("account_id", ""),
                     member.get("name", ""), member.get("online_id", ""),
                     self._unlock_min, self._tz,
-                    tokens_get=self.tokens_get, tokens_set=self.tokens_set,
-                    mode_get=self.mode_get, mode_set=self.mode_set, on_event=self.on_event)
+                    tokens_get=self.tokens_get, tokens_set=self.tokens_set, on_event=self.on_event)
                 self.service.start()
 
     def shutdown(self) -> None:
@@ -492,14 +446,21 @@ class PS4Manager:
     def set_limit(self, minutes: int | None) -> dict[str, Any]:
         return self._need().set_limit(minutes)
 
-    def add_time(self, minutes: int) -> dict[str, Any]:
-        return self._need().add_time(minutes)
+    def set_allowed(self, allowed: bool, today_min: int | None = None) -> dict[str, Any]:
+        return self._need().set_allowed(allowed, today_min)
+
+    def peek(self) -> dict[str, Any]:
+        """Status without asking Sony for a fresh reading (the agent's sync)."""
+        svc = self.service
+        return svc.status(wake=False) if svc else self.status()
+
+    def refresh(self) -> None:
+        svc = self.service
+        if svc:
+            svc.refresh()
 
     def cancel_wait(self) -> dict[str, Any]:
         return self._need().cancel_wait()
-
-    def end_extra(self) -> dict[str, Any]:
-        return self._need().end_extra()
 
     @property
     def waiting(self) -> bool:

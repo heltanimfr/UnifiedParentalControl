@@ -56,6 +56,7 @@ def main() -> None:
     t_col = threading.Thread(target=collector.run, name="collector", daemon=True)
     t_api = threading.Thread(target=httpd.serve_forever, name="api", daemon=True)
     t_enf = threading.Thread(target=enforcer.run, name="enforcer", daemon=True)
+    t_eq = threading.Thread(target=runtime.run_sync, name="equipment", daemon=True)
     stop = threading.Event()
 
     def _stop(*_):
@@ -68,8 +69,10 @@ def main() -> None:
     stop.wait(15)                  # let the collector fill the box state first
     if not stop.is_set():
         t_enf.start()              # always running: the mode can change from the page
+        t_eq.start()               # platform writes (Nintendo, PS4) from the equipment's state
     stop.wait()
     enforcer.stop()
+    runtime.stop_sync()
     collector.stop()
     if nintendo:
         nintendo.apply(None, None)

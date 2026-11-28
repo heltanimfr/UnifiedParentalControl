@@ -12,9 +12,8 @@ Guards:
 - protected devices are always written free, never cut (also refused by `plan`);
 - every device has a profile: without an explicit choice it is « Pas d'internet »
   (no Internet), so a new or unknown device is cut until a parent picks a profile;
-- a game console linked to its Nintendo account follows the console instead of its profile:
-  Internet open while the console may be played (unlocked, or play time left today), cut
-  otherwise; the profile applies again when the Nintendo state is unknown or stale;
+- a device of an equipment (0.21) follows its equipment instead of its own profile:
+  allowed = timer running or the equipment's planning open (the PS4 always stays online);
 - nothing is written unless the box planning really is "cut all day";
 - modes: off (compute only), dry (log what would be written), on (write).
 """

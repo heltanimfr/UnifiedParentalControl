@@ -54,27 +54,42 @@ def test_snapshot_reads_limit_usage_identity():
     assert snapshot(None, None) is None
 
 
-# -- service: mode machine (network stubbed) --------------------------------
+# -- service: allowed / blocked (network stubbed) -----------------------------
+class FakeOhana:
+    def __init__(self):
+        self.calls = []
+
+    async def set_on_limit_action(self, mid, action):
+        self.calls.append(("on_limit", action))
+
+    async def set_daily_limit(self, mid, seconds):
+        self.calls.append(("daily", seconds))
+
+    async def set_today_limit(self, member, seconds):
+        self.calls.append(("today", seconds))
+
+
 class StubService(PS4Service):
     def __init__(self):
-        self.store: dict = {}
-        super().__init__("MID", "ACC", "Child One", "child_one",
-                         mode_get=lambda: self.store.get("m"),
-                         mode_set=lambda m: self.store.__setitem__("m", m))
+        super().__init__("MID", "ACC", "Child One", "child_one", unlock_min=240)
+        self.client = FakeOhana()
         self.runs = 0
 
     def _run(self, fn):                       # never touch the network in tests
+        import asyncio
         self.runs += 1
-        return True
+        return asyncio.run(fn(self.client, types.SimpleNamespace(member_id="MID")))
 
 
-def test_set_limit_blocked_then_unlocked():
+def test_set_allowed_blocks_or_unlocks():
     s = StubService()
-    s.set_limit(0)
-    assert s.store["m"]["mode"] == "blocked" and s.runs == 1
-    assert s.command["status"] == "done"
-    s.set_limit(None)
-    assert s.store["m"]["mode"] == "unlocked" and s.runs == 2
+    s.set_allowed(False)
+    assert s.client.calls == [("on_limit", "FORCE_LOGOUT"), ("daily", 0), ("today", 0)]
+    assert s.command["status"] == "done" and s.command["label"] == "Bloquer"
+    s.client.calls.clear()
+    s.set_allowed(True)
+    assert s.client.calls == [("on_limit", "FORCE_LOGOUT"), ("daily", 240 * 60), ("today", 0)]
+    assert s.runs == 2
 
 
 def test_set_limit_rejects_direct_minutes():
@@ -82,22 +97,15 @@ def test_set_limit_rejects_direct_minutes():
         StubService().set_limit(60)
 
 
-def test_add_time_sets_bonus_on_top_of_block():
-    s = StubService()
-    s.set_limit(0)                            # blocked baseline
-    s.add_time(30)
-    m = s.store["m"]
-    assert m["mode"] == "extra" and m["bonus_min"] == 30
-    with pytest.raises(ValueError):
-        s.add_time(0)
-
-
 def test_status_shape():
     s = StubService()
-    s.set_limit(0)
+    s.set_allowed(False)
     st = s.status()
-    assert st["configured"] and st["mode"] == "blocked"
-    assert st["choices"] == [0, None] and 30 in st["extra_choices"]
+    assert st["configured"] and st["unlock_min"] == 240
+    assert "mode" not in st and "extra_choices" not in st          # no more modes (0.21)
+    s._state = {"name": "Child One", "limit_min": 240, "used_min": 60, "remaining_min": 180}
+    s.last_ok_ts = 1000.0
+    assert s.status()["playable_until"] == 1000.0 + 180 * 60
 
 
 # -- runtime: the PS4 no longer cuts Internet, and no secret leaks ----------
@@ -138,10 +146,14 @@ def env():
     return r
 
 
-def test_ps4_is_not_in_the_internet_rule(env):
-    env.save_ps4_mode({"mode": "blocked"})
-    assert env.console_rule(PS4_MAC) is None          # control is Sony-side, Internet untouched
-    assert env.console_until(PS4_MAC) is None
+def test_ps4_wifi_never_cut(env):
+    """Exception kept: the PS4 stays online (Sony's block needs it), whatever its planning."""
+    eq = env.store.equipments()[0]
+    assert eq["platform"] == "ps4" and eq["macs"] == [PS4_MAC]            # PS4_MAC migrated
+    assert eq["profile_id"] == env.store.closed_id()                     # never chosen: « Pas d'internet »
+    allowed, reason = env.equipment_rule(PS4_MAC)
+    assert allowed is True and "PS4" in reason
+    assert env.equipment_until(PS4_MAC) is None
 
 
 def test_ps4_connected_member_in_public_without_secret(env):
@@ -163,30 +175,3 @@ def test_ps4_logout_clears_tokens_and_member(env):
     env.save_ps4_member({"member_id": "MID", "name": "Child One"})
     env.ps4_logout()
     assert env.ps4_tokens() is None and env.ps4_member() is None
-
-
-def test_end_extra_back_to_block_or_unlock():
-    s = StubService()
-    with pytest.raises(ValueError):
-        s.end_extra()                         # no « +N » running
-    s.set_limit(0)
-    s.add_time(30)
-    assert s.status()["extra_active"]
-    s.end_extra()
-    assert s.store["m"]["mode"] == "blocked" and not s.status()["extra_active"]
-    s.set_limit(None)
-    s.add_time(60)                            # bonus on top of « débloquée »
-    assert s.store["m"]["mode"] == "unlocked" and s.status()["extra_active"]
-    s.end_extra()
-    assert s.store["m"]["mode"] == "unlocked" and "bonus_min" not in s.store["m"]
-    assert not s.status()["extra_active"]
-
-
-def test_bonus_of_another_day_is_not_active():
-    s = StubService()
-    s.set_limit(0)
-    s.add_time(30)
-    s.store["m"]["day"] = "2000-01-01"
-    assert not s.status()["extra_active"]
-    with pytest.raises(ValueError):
-        s.end_extra()

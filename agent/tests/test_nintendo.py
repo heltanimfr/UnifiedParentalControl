@@ -204,43 +204,6 @@ def test_relaunch_sends_saved_settings_unchanged(monkeypatch):
     assert c.calls == []                                      # never a new extra time / limit change
 
 
-def add(svc, minutes):
-    asyncio.run(svc._add_time(minutes))
-
-
-def test_plus_n_is_a_daily_limit_from_what_was_played():
-    c = FakeConsole(limit=0, forced=True, played=20)
-    svc = service(c)
-    add(svc, 30)
-    assert c.calls == [("limit", 50)]                         # 20 played + 30 from now
-    assert c.today_time_remaining == 30
-
-
-def test_plus_n_on_an_unlocked_console_limits_it():
-    c = FakeConsole(limit=-1, forced=False, played=10)
-    add(service(c), 60)
-    assert c.calls == [("mode", _RestrictionMode.FORCED_TERMINATION), ("limit", 70)]
-
-
-def test_plus_n_cancels_legacy_extra_time():
-    c = FakeConsole(limit=0, forced=True, extra=30, played=0)
-    add(service(c), 15)
-    assert c.calls == ["cancel_extra", ("limit", 15)]
-
-
-def test_plus_n_beyond_six_hours_refused():
-    c = FakeConsole(limit=0, forced=True, played=300)
-    with pytest.raises(NintendoError, match="6 h"):
-        add(service(c), 120)
-    assert c.calls == []
-
-
-@pytest.mark.parametrize("bad", [0, -5, 361, True, "30"])
-def test_add_time_rejects_bad_values(bad):
-    with pytest.raises(ValueError):
-        NintendoService("token").add_time(bad)
-
-
 def _threaded(svc):
     import threading
     svc._loop = asyncio.new_event_loop()
@@ -248,52 +211,31 @@ def _threaded(svc):
     return svc
 
 
-def test_modes_saved_on_acceptance():
-    c = FakeConsole(limit=0, forced=True, played=0)
+def test_set_allowed_is_no_limit_or_zero():
+    """0.21: the equipment's state, written as is (no more modes nor « +N » on Nintendo's side)."""
+    c = FakeConsole(limit=60, forced=False, played=10)
     svc = _threaded(service(c))
-    svc.add_time(30)
-    assert svc.status()["mode"] == "extra" and svc.command["status"] == "accepted"
+    svc.set_allowed(False)
+    assert c.calls == [("mode", _RestrictionMode.FORCED_TERMINATION), ("limit", 0)]
+    assert svc.command["label"] == "Bloquer" and svc.command["status"] == "accepted"
+    with pytest.raises(NintendoError):
+        svc.set_allowed(True)                  # one command at a time, until the console has it
     svc.cancel_wait()
-    svc.set_limit(None)
-    assert svc.status()["mode"] == "unlocked"
-    svc.cancel_wait()
-    svc.set_limit(0)
-    assert svc.status()["mode"] == "blocked"
+    svc.set_allowed(True)
+    assert c.calls[-1] == ("limit", -1) and svc.command["label"] == "Débloquer"
+    assert "mode" not in svc.status() and "extra_choices" not in svc.status()
     svc._loop.call_soon_threadsafe(svc._loop.stop)
 
 
-def test_refused_command_keeps_mode():
-    c = FakeConsole(limit=0, forced=True, played=350)
-    svc = _threaded(service(c))
-    svc._mode_set({"mode": "blocked", "day": svc._today()})
-    with pytest.raises(NintendoError, match="6 h"):
-        svc.add_time(60)
-    assert svc.command["status"] == "refused" and svc.status()["mode"] == "blocked"
+def test_refused_write_is_reported():
+    class Refusing(FakeConsole):
+        async def update_max_daily_playtime(self, minutes):
+            raise RuntimeError("HTTP 400 update_required")
+    svc = _threaded(service(Refusing(limit=-1)))
+    with pytest.raises(NintendoError, match="update_required"):
+        svc.set_allowed(False)
+    assert svc.command["status"] == "refused" and not svc.waiting
     svc._loop.call_soon_threadsafe(svc._loop.stop)
-
-
-def test_end_of_added_time_blocks_everything():
-    c = FakeConsole(limit=0, forced=True, played=0)
-    svc = service(c)
-    add(svc, 30)
-    svc._mode_set({"mode": "extra", "day": svc._today()})
-    asyncio.run(svc._maybe_close(snapshot(c)))
-    assert ("limit", 0) not in c.calls                       # time left: nothing
-    c.today_playing_time = 30
-    c.today_time_remaining = 0                               # used up
-    asyncio.run(svc._maybe_close(snapshot(c)))
-    assert c.calls[-1] == ("limit", 0) and svc.status()["mode"] == "blocked"
-    assert svc.command["label"] == "Fin du temps ajouté"
-
-
-def test_added_time_closed_at_midnight():
-    c = FakeConsole(limit=0, forced=True, played=0)
-    svc = service(c)
-    add(svc, 60)
-    svc._mode_set({"mode": "extra", "day": "2000-01-01"})    # granted another day
-    asyncio.run(svc._maybe_close(snapshot(c)))
-    assert c.calls[-1] == ("limit", 0) and svc.status()["mode"] == "blocked"
-    assert "minuit" in svc.command["label"]
 
 
 def test_commands_are_journaled():
@@ -310,14 +252,3 @@ def test_commands_are_journaled():
     assert "envoi" in events[0][1] and "accepté" in events[1][1] and "reçu par la console" in events[2][1]
 
 
-def test_end_extra_blocks_like_the_end_of_the_added_time():
-    c = FakeConsole(limit=0, forced=True, played=0)
-    svc = _threaded(service(c))
-    with pytest.raises(ValueError):
-        svc.end_extra()                       # nothing to stop
-    svc.add_time(30)
-    assert svc.status()["mode"] == "extra"
-    svc.cancel_wait()
-    svc.end_extra()
-    assert svc.status()["mode"] == "blocked"
-    svc._loop.call_soon_threadsafe(svc._loop.stop)

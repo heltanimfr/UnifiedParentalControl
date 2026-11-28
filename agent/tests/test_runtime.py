@@ -34,6 +34,7 @@ class FakeNintendo:
 
     def __init__(self):
         self.applied = []
+        self.writes = []
 
     def apply(self, token, device_id):
         self.applied.append((token, device_id))
@@ -44,6 +45,10 @@ class FakeNintendo:
 
     def login_finish(self, url):
         return "secret-token", [{"id": "dev1", "name": "Switch salon"}]
+
+    def set_allowed(self, allowed):
+        self.writes.append(allowed)
+        return self.status()
 
 
 @pytest.fixture
@@ -114,8 +119,8 @@ def test_nintendo_login_and_logout(env):
     assert env.nintendo.applied[-1] == ("secret-token", "dev1")   # single console chosen automatically
     pub = env.public()["nintendo"]
     assert pub["connected"] and pub["device_id"] == "dev1" and pub["consoles"] == consoles
-    env.update_nintendo(["02:00:00:00:00:a1", "02:00:00:00:00:a2"], "dev1")
-    assert env.nintendo_macs == {"02:00:00:00:00:a1", "02:00:00:00:00:a2"}
+    env.update_nintendo("dev1")
+    assert env.nintendo_macs == {"02:00:00:00:00:a1"}           # NINTENDO_MAC: migrated into the Switch equipment
     env.nintendo_logout()
     assert env.nintendo.applied[-1] == (None, None) and not env.public()["nintendo"]["connected"]
 
@@ -148,60 +153,11 @@ class StatusNintendo(FakeNintendo):
         return {"configured": True, "console": self._c, "last_ok_ts": time.time() - self._age}
 
 
-@pytest.mark.parametrize("mode,console,expected", [
-    ("blocked", {"limit_min": 0, "remaining_min": 0}, False),          # bloquée : pas d'Internet
-    ("blocked", None, False),                                           # même sans données Nintendo
-    ("unlocked", {"limit_min": None, "remaining_min": None}, None),     # débloquée : le profil décide
-    ("extra", {"limit_min": 50, "remaining_min": 30, "ends_at": 99.0}, True),   # temps ajouté : ouvert
-    ("extra", {"limit_min": 50, "remaining_min": 0}, False),           # écoulé : fermé
-    (None, {"limit_min": None, "remaining_min": None}, None),          # avant tout choix : d'après Nintendo
-    (None, {"limit_min": 0, "remaining_min": 0}, False),
-])
-def test_console_rule(mode, console, expected):
-    n = StatusNintendo(console)
-    n.waiting = False
-    r = Runtime(Config.from_env(ENV), Store(":memory:"), FakeClient(), Ctx(), FakeEnforcer(), n)
-    r.apply_all()
-    if mode:
-        r.save_console_mode({"mode": mode, "day": "2026-11-14"})
-    rule = r.console_rule("02:00:00:00:00:a1")
-    assert (rule if rule is None else rule[0]) is expected
-    assert r.console_rule("aa:aa:aa:aa:aa:09") is None                  # not a console: profile applies
-    assert r.ctx.override == r.enforcer.override == r.console_rule
-    assert n.mode_get == r.console_mode                                 # mode saved in the database
-
-
-def test_console_rule_falls_back_to_profile_when_stale():
-    c = {"limit_min": 0, "extra_min": None, "remaining_min": 0, "blocked": True}
-    r = Runtime(Config.from_env(ENV), Store(":memory:"), FakeClient(), Ctx(), FakeEnforcer(), StatusNintendo(c, age_s=900))
-    r.apply_all()
-    assert r.console_rule("02:00:00:00:00:a1") is None
-
-
-def test_console_open_while_a_command_waits(monkeypatch):
-    c = {"limit_min": 0, "extra_min": None, "remaining_min": 0, "blocked": True, "last_sync": 100.0}
-    n = StatusNintendo(c)
-    n.waiting = False
-    r = Runtime(Config.from_env(ENV), Store(":memory:"), FakeClient(), Ctx(), FakeEnforcer(), n)
-    r.apply_all()
-    mac = "02:00:00:00:00:a1"
-    assert r.console_rule(mac)[0] is False                      # blocked: cut
-    r.console_changing()                                        # about to send: open right away
-    assert r.console_rule(mac)[0] is True
-    monkeypatch.setattr(rt, "SEND_GRACE_S", 0)
-    r.console_changing()
-    n.waiting = True                                            # accepted by Nintendo, console not yet
-    rule = r.console_rule(mac)
-    assert rule[0] is True and "synchronisation" in rule[1]
-    assert r.console_until(mac) is None
-    n.waiting = False                                           # received: the Nintendo state rules again
-    assert r.console_rule(mac)[0] is False
-
-
 def test_settings_changes_are_journaled(env):
     env.update_enforce("on")
     env.update_protected(["aa:aa:aa:aa:aa:02"])
     msgs = [e["message"] for e in env.store.events()]
     assert any("application des plannings active" in m for m in msgs)
     assert any("1 appareil(s) protégé(s)" in m for m in msgs)
+    assert any("migration 0.21" in m for m in msgs)               # the start-up migration is journaled
     assert all(e["source"] == "agent" for e in env.store.events())
