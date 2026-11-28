@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.19.1.
+Status: personal project, in daily use at home. Version 0.20.0.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -20,6 +20,7 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 - **TV**: devices set as the TV follow their own profile; +30 min to +3 h opens Internet regardless of the profile, then back to it automatically, or at once with "back to planning".
 - **Children's phones**: same as the TV, with one timer per phone (+30 min, +1 h, +2 h), each phone keeping its own profile.
 - **Stop added time** on the Switch and the PS4 while a +N is running.
+- **French / English** page: flag at the top right, language detected from the browser and remembered.
 - **Usage view**: connection time per device (half a day to one week), Wi-Fi traffic when available (about 24 h), real play time and extra time granted on consoles.
 - **Journal**: logins, changes and enforcement actions.
 - The core agent uses the Python standard library only; console integrations are optional extras.
@@ -52,9 +53,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.19.1 .
+docker build -t pchome-agent:0.20.0 .
 # if you build on another machine:
-docker save pchome-agent:0.19.1 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.20.0 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:

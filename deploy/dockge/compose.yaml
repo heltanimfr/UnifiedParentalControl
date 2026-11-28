@@ -2,7 +2,7 @@
 # Les réglages (dont le mot de passe de la box) sont dans le .env de la stack, éditable dans Dockge.
 services:
   pchome-agent:
-    image: pchome-agent:${PCHOME_VERSION:-0.19.1}
+    image: pchome-agent:${PCHOME_VERSION:-0.20.0}
     container_name: pchome-agent
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"

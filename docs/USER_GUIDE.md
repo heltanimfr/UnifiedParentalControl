@@ -1,10 +1,11 @@
 # User guide
 
-This guide walks through the web page of UnifiedParentalControl, tab by tab. The page is in French; labels are quoted as they appear on screen, with a translation.
+This guide walks through the web page of UnifiedParentalControl, tab by tab. The page is available in French and English (see [Language](#language)); screenshots show the French version, with labels quoted as they appear on screen and translated.
 
 All screenshots come from the demo instance (`docs/demo/demo_server.py`): devices, names and figures are made up.
 
 - [Before you start](#before-you-start)
+- [Language](#language)
 - [Daily use](#daily-use)
   - [Wi-Fi and Ethernet: the devices](#wi-fi-and-ethernet-the-devices)
   - [Giving extra time](#giving-extra-time)
@@ -29,6 +30,14 @@ All screenshots come from the demo instance (`docs/demo/demo_server.py`): device
 5. Create your time profiles in **Réglages → Plannings** and assign them to devices.
 
 The badge at the top right sums up the agent state: **Plannings appliqués** (profiles applied), simulation, or stopped.
+
+## Language
+
+The flag at the top right shows the current language (**FR** or **EN**); click it to switch. The page changes at once, without reloading, and the choice is remembered in the browser. On the first visit the language follows the browser: French if it is set to French, English otherwise.
+
+Names you give (device nicknames, schedule names) are never translated. Most messages coming from the agent (journal, errors) are translated too; a rare one may stay in French.
+
+![English version](screenshots/30-en-wifi.png)
 
 ## Daily use
 

@@ -115,7 +115,7 @@ main{display:flex;flex-direction:column;gap:14px;padding-block:6px 40px}
 .boxstate{color:var(--muted);font-size:12px;margin-left:auto}
 .cinfo{color:var(--muted);font-size:12.5px}
 .ctodo{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px dashed var(--line);border-radius:999px;padding:4px 10px;opacity:.7;cursor:help}
-.hright{display:flex;align-items:center;gap:8px}.btn.logout{padding:6px 10px;font-size:12.5px}
+.hright{display:flex;align-items:center;gap:8px}.btn.lang{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;font-size:12.5px;font-weight:600}.btn.lang svg{width:20px;height:14px;border-radius:2px;box-shadow:0 0 0 1px var(--line);flex:none}.btn.logout{padding:6px 10px;font-size:12.5px}
 .login{max-width:420px;margin:24px auto}.login .field input{border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:9px 12px;font-size:15px}
 body.locked nav.tabs,body.locked main{display:none}
 .mf{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px}
@@ -227,7 +227,7 @@ footer{color:var(--muted);font-size:12px;padding-bottom:28px}
         <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 15.5a3.5 3.5 0 0 1 5 0"/><circle cx="12" cy="18" r=".6" fill="currentColor"/></svg></div>
         <div><h1>Maison</h1><div class="subtitle" id="sub">Chargement…</div></div>
       </div>
-      <div class="hright"><div class="status" id="status"><i></i><span>…</span></div><button class="btn logout" id="logout" hidden title="Se déconnecter">Déconnexion</button></div>
+      <div class="hright"><div class="status" id="status"><i></i><span>…</span></div><button class="btn lang" id="lang" type="button" data-notr></button><button class="btn logout" id="logout" hidden title="Se déconnecter">Déconnexion</button></div>
     </div>
   </header>
   <div id="login" class="login" hidden>
@@ -253,6 +253,229 @@ footer{color:var(--muted);font-size:12px;padding-bottom:28px}
 </div>
 <div id="toast" hidden role="status"></div>
 <script>
+/* ---------- langue (FR / EN) : début ---------- */
+/* La page est écrite en français. En anglais, chaque texte affiché (texte, title, aria-label,
+   placeholder) est traduit au rendu : phrase entière d'abord (TR_EXACT), puis règles par motif
+   (TR_RULES). Le texte français d'origine est gardé pour revenir au français sans recharger.
+   Les noms donnés par l'utilisateur (data-notr) ne sont jamais traduits. */
+const LANGS=["fr","en"];
+let LANG=(()=>{try{const s=localStorage.getItem("pchome-lang");if(LANGS.includes(s))return s}catch(e){}return /^fr\b/i.test(navigator.language||"")?"fr":"en"})();
+const TR_EXACT=new Map(Object.entries({
+"Chargement…":"Loading…","Maison":"Home","Maison · Contrôle parental":"Home · Parental control",
+"Déconnexion":"Log out","Se déconnecter":"Log out","Connexion":"Log in","Se connecter":"Log in",
+"Contrôle parental de la maison : identifiez-vous.":"Home parental control: please log in.",
+"Identifiant":"User name","Mot de passe":"Password","Sections des réglages":"Settings sections",
+"Temps":"Usage","Réglages":"Settings","Plannings":"Schedules","Téléphones":"Phones","Journal":"Log","Tout":"All",
+"Maintenant":"Now","½ journée":"½ day","1 jour":"1 day","2 jours":"2 days","1 semaine":"1 week",
+"Trier par":"Sort by","Nom":"Name","Débit":"Throughput","Tri des appareils":"Device sorting","Période":"Period",
+"Lun":"Mon","Mar":"Tue","Mer":"Wed","Jeu":"Thu","Ven":"Fri","Sam":"Sat","Dim":"Sun",
+"Lundi":"Monday","Mardi":"Tuesday","Mercredi":"Wednesday","Jeudi":"Thursday","Vendredi":"Friday","Samedi":"Saturday","Dimanche":"Sunday",
+"connectés":"connected","coupés par planning":"cut by schedule","appareils suivis":"devices followed",
+"trafic Wi-Fi":"Wi-Fi traffic","trafic Wi-Fi (~24 h)":"Wi-Fi traffic (~24 h)","ajouté (consoles, TV, téléphones)":"added (consoles, TV, phones)",
+"port(s) utilisé(s)":"port(s) in use","débit total":"total throughput","connecté":"connected","actif":"active",
+"Internet autorisé":"Internet allowed","Internet coupé":"Internet cut","coupé":"cut","aucun trafic":"no traffic",
+"Pas de restriction":"No restriction","Pas d'internet":"No Internet",
+"Plannings appliqués":"Schedules applied","Application arrêtée":"Enforcement stopped","Application suspendue":"Enforcement suspended",
+"Nouveau planning":"New schedule","Modifier":"Edit","Supprimer":"Delete","Enregistrer":"Save","Annuler":"Cancel","fixe":"fixed",
+"Sans limite":"Unlimited","État :":"State:","Plages où Internet est autorisé (coupé en dehors)":"Ranges when Internet is allowed (cut outside)","coupé toute la journée":"cut all day","Confirmer la suppression":"Confirm deletion","Confirmer la déconnexion":"Confirm logout",
+"Aucune coupure. Les appareils protégés sont toujours sur ce planning.":"Never cut. Protected devices always use this schedule.",
+"Planning par défaut : tout appareil sans autre choix, nouveaux appareils compris, n'a pas Internet.":"Default schedule: any device with no other choice, new devices included, has no Internet.",
+"Fenêtre de temps":"Time window","Copier sur le jour suivant":"Copy to the next day","Retirer la plage":"Remove the range",
+"Nom d'usage":"Name","Ex. Enfant semaine":"e.g. Child weekdays","Internet toujours autorisé (aucune coupure)":"Internet always allowed (never cut)",
+"début":"start","fin":"end","heure":"hour","minutes":"minutes","par jour":"per day",
+"Bloquer":"Block","Débloquer":"Unblock","Débloquer (suit le planning)":"Unblock (follows the schedule)",
+"Bloquée":"Blocked","Débloquée (planning)":"Unblocked (schedule)","Temps écoulé":"Time used up","Temps ajouté":"Extra time",
+"État inconnu":"Unknown state","PSN à reconnecter":"PSN to reconnect","session PSN à reconnecter":"PSN session to reconnect",
+"Arrêter le temps ajouté (retour à Bloquée)":"Stop extra time (back to Blocked)","non configurée":"not configured",
+"Console":"Console","console":"console","lecture…":"reading…","PSN injoignable":"PSN unreachable","injoignable":"unreachable",
+"aucun ajout":"nothing added","Aucun temps ajouté sur la période":"No extra time over the period",
+"Temps ajouté manuellement sur la période":"Time added manually over the period",
+"Pas encore de temps de connexion mesuré sur cette période.":"No connection time measured over this period yet.",
+"Connexion à la box":"Box connection","Adresse IP de la box":"Box IP address","Mot de passe d'administration":"Admin password",
+"Tester et enregistrer":"Test and save","Application des plannings":"Schedule enforcement",
+"Arrêtée":"Stopped","Simulation":"Simulation","Active":"Active",
+"Calcule l'état voulu, n'écrit rien sur la box.":"Computes the wanted state, writes nothing to the box.",
+"Note dans le journal ce qui serait fait, sans écrire.":"Logs what would be done, without writing.",
+"Applique les plannings à la box (réécriture chaque minute).":"Applies the schedules to the box (rewritten every minute).",
+"Appareils protégés":"Protected devices","Jamais coupés, toujours sur « Pas de restriction » (portable, NAS…).":"Never cut, always on « No restriction » (laptop, NAS…).",
+"La connexion est testée avant l'enregistrement ; rien n'est changé si la box refuse. Le mot de passe n'est jamais réaffiché.":"The connection is tested before saving; nothing changes if the box refuses. The password is never shown again.",
+"depuis le .env":"from .env","depuis la page":"from the page","vide = par le nom mabbox.bytel.fr":"empty = by name mabbox.bytel.fr",
+"défini : laisser vide pour le garder":"set: leave empty to keep it","non défini":"not set",
+"Compte Nintendo : non connecté":"Nintendo account: not connected","Compte Nintendo : connecté":"Nintendo account: connected",
+"Connexion au compte du parent, celui de l'application « Contrôle parental Nintendo Switch ». À faire une fois ; l'agent garde ensuite la session.":"Log in with the parent account used by the « Nintendo Switch Parental Controls » app. Done once; the agent then keeps the session.",
+"Déconnecter le compte":"Disconnect the account","Lien de connexion prêt":"Login link ready","Compte Nintendo connecté":"Nintendo account connected","Compte Nintendo déconnecté":"Nintendo account disconnected",
+"La box doit laisser la console sur « Pas de restriction » : sans Internet, elle ne reçoit pas les réglages Nintendo.":"The box must keep the console on « No restriction »: without Internet it does not receive Nintendo settings.",
+"Le module Nintendo n'est pas installé dans cette version de l'agent.":"The Nintendo module is not installed in this agent version.",
+"Le module PS4 n'est pas installé dans cette version de l'agent.":"The PS4 module is not installed in this agent version.",
+"Connexion à PSN (compte gestionnaire de famille)":"PSN connection (family manager account)",
+"À faire une fois ; l'agent garde ensuite la session (jeton rafraîchi tout seul).":"Done once; the agent then keeps the session (token refreshed automatically).",
+"Se connecter sur":"Log in to","avec le compte gestionnaire de famille.":"with the family manager account.","avec le compte":"with the account","gestionnaire de famille":"family manager",
+"Dans le même navigateur, ouvrir":"In the same browser, open","ce lien":"this link","et copier la valeur npsso (64 caractères).":"and copy the npsso value (64 characters).",
+"et copier la valeur":"and copy the value","(64 caractères).":"(64 characters).","64 caractères":"64 characters",
+"Connecter PSN":"Connect PSN","Déconnecter PSN":"Disconnect PSN","Compte enfant contrôlé":"Controlled child account","Choisir":"Choose",
+"Fiche(s) réseau de la PS4":"PS4 network device(s)","Fiche(s) réseau de la TV":"TV network device(s)","Planning de la TV":"TV schedule",
+"Fiche(s) où s'affiche le contrôle (bloquer / débloquer / + temps) dans les vues Wi-Fi / Ethernet :":"Device(s) showing the control (block / unblock / + time) in the Wi-Fi / Ethernet views:",
+"Appareil(s) traité(s) comme la TV (ex. NVIDIA Shield) : leur fiche affiche le menu « + temps » dans les vues Wi-Fi / Ethernet.":"Device(s) treated as the TV (e.g. NVIDIA Shield): their card shows the « + time » menu in the Wi-Fi / Ethernet views.",
+"Le planning choisi est appliqué aux fiches cochées.":"The chosen schedule is applied to the ticked devices.",
+"Téléphones des enfants":"Children's phones",
+"Fiche(s) réseau traitée(s) comme téléphone d'enfant : leur fiche affiche le menu « + temps » dans les vues Wi-Fi / Ethernet. Les appareils protégés, la TV et les consoles ne sont pas proposés.":"Devices treated as a child's phone: their card shows the « + time » menu in the Wi-Fi / Ethernet views. Protected devices, the TV and consoles are not offered.",
+"Chaque téléphone garde":"Each phone keeps","son planning":"its schedule","(onglet Plannings ou menu de sa fiche).":"(Schedules tab or its card menu).",
+"ouvre Internet sur":"opens Internet on","ce téléphone seulement":"this phone only","à son planning.":"to its schedule.","Revenir au planning":"Back to schedule","arrête le temps ajouté tout de suite.":"stops the extra time at once.",
+"tout seul":"on its own","toute seule":"on its own",
+"réécritures de routine (chaque minute)":"routine rewrites (every minute)","Rien dans le journal pour l'instant.":"Nothing in the log yet.",
+"Page servie par l'agent maison. Les noms d'appareils sont gardés par l'agent ; la box applique les coupures. Débits en Mb/s, volumes en Mo / Go estimés (relevés toutes les 10 s).":"Page served by the home agent. Device names are kept by the agent; the box applies the cuts. Throughput in Mb/s, volumes in MB / GB estimated (sampled every 10 s).",
+"Renommer":"Rename","Nom enregistré":"Name saved","Appareil":"Device","Appareil protégé : jamais coupé":"Protected device: never cut",
+"Déconnecté":"Disconnected","Générique":"Generic","Téléphone":"Phone","Console de jeux":"Game console","Ordinateur portable":"Laptop","Ordinateur":"Computer",
+"Streaming vidéo":"Video streaming","Imprimante":"Printer","Caméra IP":"IP camera","Serveur NAS":"NAS server","Equipement audio-vidéo":"Audio-video device",
+"filtrage MAC : autorisé":"MAC filtering: allowed","filtrage MAC : non autorisé":"MAC filtering: not allowed",
+"Adresse MAC dans la liste du filtrage Wi-Fi de la box":"MAC address in the box's Wi-Fi filtering list",
+"Adresse MAC absente de la liste du filtrage Wi-Fi de la box : l'appareil ne peut pas rejoindre le Wi-Fi":"MAC address missing from the box's Wi-Fi filtering list: the device cannot join the Wi-Fi",
+"La box ne mesure pas le débit par appareil Ethernet : tri par nom":"The box does not measure throughput per Ethernet device: sorted by name",
+"La box n'est pas encore dans l'état voulu":"The box is not yet in the wanted state",
+"Console : bloquer, débloquer ou ajouter du temps":"Console: block, unblock or add time",
+"TV : ajouter du temps ou revenir au planning":"TV: add time or go back to the schedule",
+"Téléphone : ajouter du temps ou revenir au planning":"Phone: add time or go back to the schedule",
+"Temps ajouté : Internet ouvert sur la TV quel que soit le planning, puis retour automatique au planning":"Extra time: Internet open on the TV whatever the schedule, then automatic return to the schedule",
+"Temps ajouté : Internet ouvert sur ce téléphone quel que soit son planning, puis retour automatique au planning":"Extra time: Internet open on this phone whatever its schedule, then automatic return to its schedule",
+"Commande en cours d'envoi à la console : menu disponible dès qu'elle l'a reçue":"Command being sent to the console: menu available once it has received it",
+"Temps de jeu compté par Nintendo ; l'heure d'arrêt recule si la console est en pause":"Play time counted by Nintendo; the stop time moves later if the console is paused",
+"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":"Play time managed by Sony (PSN); the child must play signed in online for the limit to apply",
+"Envoi à Nintendo…":"Sending to Nintendo…","Envoi à la PS4…":"Sending to the PS4…","Connexion à Nintendo…":"Connecting to Nintendo…","Connexion à PSN…":"Connecting to PSN…",
+"Test de la connexion à la box…":"Testing the box connection…","Box : connexion réussie, réglages enregistrés":"Box: connection OK, settings saved",
+"Appareils protégés enregistrés":"Protected devices saved","Console enregistrée":"Console saved","Fiches PS4 enregistrées":"PS4 devices saved",
+"TV enregistrée":"TV saved","Téléphones enregistrés":"Phones saved","PSN connecté":"PSN connected","PSN déconnecté":"PSN disconnected","Compte PS4 choisi":"PS4 account chosen",
+"Planning enregistré":"Schedule saved","Planning supprimé":"Schedule deleted","Lecture des données Nintendo…":"Reading Nintendo data…",
+"Wi-Fi":"Wi-Fi","Ethernet":"Ethernet","Box":"Box","Switch":"Switch","PS4":"PS4","TV":"TV","Agent":"Agent"
+}));
+const TR_RULES=[
+ // nombres et unités
+ [/(\d),(\d)/g,"$1.$2"],[/\bMo\b/g,"MB"],[/\bGo\b/g,"GB"],[/\bko\b/g,"kB"],[/(\d) o\b/g,"$1 B"],
+ // en-têtes et sous-titres
+ [/^Réglages · /,"Settings · "],[/^Réglages$/,"Settings"],[/· Journal ·/,"· Log ·"],[/Nintendo Switch$/,"Nintendo Switch"],[/PlayStation \(compte PSN\)/,"PlayStation (PSN account)"],
+ [/mis à jour à/g,"updated at"],[/(\d+) connecté\(s\)/g,"$1 connected"],[/^Plannings · /,"Schedules · "],[/^Temps · /,"Usage · "],[/(\d+) entrée\(s\)/,"$1 entr(ies)"],
+ [/½ journée/g,"½ day"],[/\b1 jour\b/g,"1 day"],[/\b2 jours\b/g,"2 days"],[/\b1 semaine\b/g,"1 week"],
+ [/^Déconnectés \((\d+)\)$/,"Disconnected ($1)"],[/· déconnecté/g,"· disconnected"],
+ // consoles, TV, téléphones
+ [/Revenir au planning (.+) maintenant/,"Back to schedule $1 now"],[/^TV : planning /,"TV: schedule "],[/^TV : jusqu'à /,"TV: until "],
+ [/^Téléphone : planning /,"Phone: schedule "],[/^Téléphone : jusqu'à /,"Phone: until "],
+ [/Internet ouvert jusqu'à ([\d:]+), puis planning /,"Internet open until $1, then schedule "],[/^suit le planning /,"follows schedule "],
+ [/^\+ (.+) maintenant$/,"+ $1 now"],[/^\+ (.+) \(en plus\)$/,"+ $1 (more)"],
+ [/Arrêter le temps ajouté \(retour à (.+)\)/,"Stop extra time (back to $1)"],[/^Débloquer \((.+)\/jour\)$/,"Unblock ($1/day)"],[/^Débloquée \((.+)\/j\)$/,"Unblocked ($1/day)"],
+ [/^Reste (.+)$/,"$1 left"],[/^Envoi en cours \((.+)\)…$/,"Sending ($1)…"],[/^Envoi en cours…$/,"Sending…"],
+ [/joué (.+?) aujourd'hui/g,"played $1 today"],[/joué/g,"played"],[/bloqué \(played/g,"blocked (played"],[/s'arrête vers ([\d:]+), puis bloquée/,"stops around $1, then blocked"],
+ [/jouable jusqu'à/g,"playable until"],[/\+ (.+) ajouté\b/g,"+ $1 added"],[/(\d+) ajouts?\b/g,"$1 added"],
+ [/(.+) : à configurer$/,"$1: to set up"],[/Connexion (.+) à configurer dans Réglages → (.+)/,"$1 connection to set up in Settings → $2"],
+ [/^Nintendo : connexion…$/,"Nintendo: connecting…"],[/^Nintendo : injoignable$/,"Nintendo: unreachable"],
+ // états
+ [/^Internet autorisé/,"Internet allowed"],[/^Internet coupé/,"Internet cut"],[/\(temps ajouté\)/,"(extra time)"],
+ [/box : autorisé/g,"box: allowed"],[/box : coupé/g,"box: cut"],[/box : /g,"box: "],[/· à appliquer/g,"· to apply"],[/\(par défaut\)/g,"(default)"],
+ [/^Port (\S+)/,"Port $1"],[/^Ethernet · /,"Ethernet · "],
+ [/^La box ne mesure pas la consommation Ethernet par appareil/,"The box does not measure Ethernet usage per device"],[/: les (\d+) appareils passent par le port (\d+), derrière un switch\./,": the $1 devices go through port $2, behind a switch."],
+ // vue Temps
+ [/^Temps de $/,"Time of "],[/connexion au réseau/,"network connection"],[/^\(présence\) sur (.+?), hors appareils « Pas de restriction » ; il se cumule depuis la mise en service\. Le$/,"(presence) over $1, excluding « No restriction » devices; it adds up since the agent started. The"],
+ [/, hors appareils « Pas de restriction » ; il se cumule depuis la mise en service\. Le $/,", excluding « No restriction » devices; it adds up since the agent started. The "],
+ [/^trafic$/,"traffic"],[/^par appareil n'est connu qu'en$/,"per device is only known on"],[/^et seulement sur les dernières ~24 h$/,"and only over the last ~24 h"],
+ [/(\S+) \/ semaine/,"$1 / week"],[/(\d+) appareils?$/,"$1 device(s)"],
+ // réglages, explications
+ [/^= temps de jeu 0 \+ déconnexion forcée \(Sony\) ;$/,"= play time 0 + forced sign-out (Sony);"],[/^= (.+)\/jour ;$/,"= $1/day;"],
+ [/^= minutes ajoutées pour aujourd'hui\. L'enfant doit jouer$/,"= minutes added for today. The child must play"],[/^connecté à PSN, en ligne$/,"signed in to PSN, online"],
+ [/^: hors-ligne ou sur un profil local, aucun contrôle distant ne s'applique\. L'agent ré-applique la limite \(un changement fait dans l'appli Sony est écrasé\)\.$/,": offline or on a local profile, no remote control applies. The agent re-applies the limit (a change made in the Sony app is overwritten)."],
+ [/\(30 min à 3 h\) ouvre Internet sur la TV pendant N minutes, quel que soit le planning, en s'ajoutant au temps déjà en cours ; à la fin, la TV revient/,"(30 min to 3 h) opens Internet on the TV for N minutes, whatever the schedule, on top of time already running; at the end, the TV goes back"],
+ [/à son planning\./,"to its schedule."],
+ [/^\(30 min, 1 h, 2 h\) ouvre Internet sur$/,"(30 min, 1 h, 2 h) opens Internet on"],
+ [/pendant N minutes, quel que soit son planning, en s'ajoutant au temps déjà en cours ; à la fin, il revient/,"for N minutes, whatever its schedule, on top of time already running; at the end, it goes back"],
+ [/^: l'agent note dans le journal ce qu'il ferait, sans rien envoyer à la box\.$/,": the agent logs what it would do, without sending anything to the box."],
+ [/^: l'état voulu par les plannings est calculé, mais pas envoyé à la box\.$/,": the state wanted by the schedules is computed but not sent to the box."],
+ [/^État : /,"State: "],[/connectée, dernier relevé il y a (.+)/,"connected, last reading $1 ago"],[/\bconnectée\b/,"connected"],
+ // journal et messages du serveur
+ [/^réglages : /,"settings: "],[/mode de la console : bloquée \(Internet coupé\)/,"console mode: blocked (Internet cut)"],
+ [/mode de la console : débloquée \(Internet suit le planning\)/,"console mode: unblocked (Internet follows the schedule)"],
+ [/mode de la console : temps ajouté \(Internet ouvert jusqu'à la fin\)/,"console mode: extra time (Internet open until the end)"],
+ [/mode de la PS4 : bloquée \(plus de temps de jeu\)/,"PS4 mode: blocked (no more play time)"],[/mode de la PS4 : débloquée \((.+)\/jour\)/,"PS4 mode: unblocked ($1/day)"],[/mode de la PS4 : temps ajouté pour aujourd'hui/,"PS4 mode: extra time for today"],
+ [/« (.+) » appliqué sur PSN/,"« $1 » applied on PSN"],[/« (.+) » : envoi à (PSN|Nintendo)/,"« $1 »: sending to $2"],[/« (.+) » accepté par Nintendo, en attente de la console/,"« $1 » accepted by Nintendo, waiting for the console"],
+ [/« (.+) » reçu par la console/,"« $1 » received by the console"],[/« (.+) » en échec : /,"« $1 » failed: "],[/« (.+) » refusé : /,"« $1 » refused: "],
+ [/« (.+) » pas encore reçu : relance (\d+) envoyée/,"« $1 » not received yet: retry $2 sent"],[/« (.+) » : attente de la console annulée/,"« $1 »: wait for the console cancelled"],
+ [/lecture de la box en échec : /,"box reading failed: "],[/lecture de la box rétablie/,"box reading restored"],[/lecture Nintendo en échec : /,"Nintendo reading failed: "],[/lecture Nintendo rétablie/,"Nintendo reading restored"],[/lecture PSN en échec : /,"PSN reading failed: "],
+ [/^connexion de (\S+) depuis /,"login of $1 from "],[/^connexion refusée depuis /,"login refused from "],
+ [/^TV : \+(\d+) min, Internet ouvert jusqu'à/,"TV: +$1 min, Internet open until"],[/^TV : fin du temps ajouté, retour au planning/,"TV: end of extra time, back to the schedule"],[/^TV : temps ajouté annulé, retour au planning/,"TV: extra time cancelled, back to the schedule"],
+ [/^téléphone (.+) : \+(\d+) min(?=,|$)/,"phone $1: +$2 min"],[/, Internet ouvert jusqu'à/,", Internet open until"],[/^téléphone (.+) : \+(\d+) min, Internet ouvert jusqu'à/,"phone $1: +$2 min, Internet open until"],[/^téléphone (.+) : fin du temps ajouté, retour au planning/,"phone $1: end of extra time, back to the schedule"],[/^téléphone (.+) : temps ajouté annulé, retour au planning/,"phone $1: extra time cancelled, back to the schedule"],
+ [/téléphone : temps ajouté jusqu'à/,"phone: extra time until"],[/TV : temps ajouté jusqu'à/,"TV: extra time until"],
+ [/temps ajouté arrêté depuis la page : retour à « bloquée »/,"extra time stopped from the page: back to « blocked »"],[/temps ajouté arrêté depuis la page/,"extra time stopped from the page"],
+ [/(\d+) téléphone\(s\) d'enfant/,"$1 child phone(s)"],[/TV liée à (\d+) fiche\(s\) réseau/,"TV linked to $1 network device(s)"],[/PS4 liée à (\d+) fiche\(s\) réseau/,"PS4 linked to $1 network device(s)"],[/console liée à (\d+) fiche\(s\) réseau/,"console linked to $1 network device(s)"],
+ [/, planning « /,", schedule « "],[/(\d+) appareil\(s\) protégé\(s\)/,"$1 protected device(s)"],[/application des plannings (arrêtée|en simulation|active)/,(m,a)=>"schedule enforcement "+{"arrêtée":"stopped","en simulation":"in simulation","active":"active"}[a]],
+ [/compte Nintendo connecté/,"Nintendo account connected"],[/compte Nintendo déconnecté/,"Nintendo account disconnected"],[/PSN connecté, (\d+) compte\(s\) enfant/,"PSN connected, $1 child account(s)"],[/compte PS4 = /,"PS4 account = "],
+ [/ré-application : blocage rétabli/,"re-applied: block restored"],[/Fin du temps ajouté/,"End of extra time"],[/\(minuit\)/,"(midnight)"],
+ [/console bloquée/,"console blocked"],[/temps ajouté écoulé/,"extra time used up"],[/temps ajouté : (\d+) min de jeu restantes/,"extra time: $1 min of play left"],[/console : en attente de synchronisation avec Nintendo/,"console: waiting for sync with Nintendo"],
+ [/Internet suit la console : /,"Internet follows the console: "],[/^Temps ajouté : /,"Extra time: "],
+ // messages temporaires (toasts)
+ [/^Console : « (.+) » envoyé à la PS4$/,"Console: « $1 » sent to the PS4"],[/^Console : « (.+) » accepté par Nintendo, en attente de la console$/,"Console: « $1 » accepted by Nintendo, waiting for the console"],
+ [/^(TV|Téléphone|Console) : « (.+) »/,(m,a,b)=>({"TV":"TV","Téléphone":"Phone","Console":"Console"}[a])+": « "+b+" »"],[/— Internet ouvert jusqu'à/,"— Internet open until"],[/— retour au planning/,"— back to the schedule"],
+ [/^(TV|Téléphone|Console) : refusé — /,(m,a)=>({"TV":"TV","Téléphone":"Phone","Console":"Console"}[a])+": refused — "],
+ [/^Planning « (.+) » appliqué$/,"Schedule « $1 » applied"],[/^Planning non enregistré : /,"Schedule not saved: "],[/^Planning refusé : /,"Schedule refused: "],[/^Suppression refusée : /,"Deletion refused: "],
+ [/^Renommage refusé : /,"Rename refused: "],[/^Refusé : /,"Refused: "],[/^Application des plannings : /,"Schedule enforcement: "],[/^Agent injoignable ou refus : /,"Agent unreachable or refused: "],[/^Dernière erreur de l'agent : /,"Last agent error: "],
+ [/^Planning de /,"Schedule of "],[/^Renommer /,"Rename "],
+ // types d'appareils donnés par la box (début de ligne « type · fabricant »)
+ [/^(Téléphone|Streaming vidéo|Caméra IP|Equipement audio-vidéo|Console de jeux|Ordinateur portable|Ordinateur|Imprimante|Serveur NAS|Générique|Smart TV)(?= ·|$)/,(m,a)=>({"Téléphone":"Phone","Streaming vidéo":"Video streaming","Caméra IP":"IP camera","Equipement audio-vidéo":"Audio-video device","Console de jeux":"Game console","Ordinateur portable":"Laptop","Ordinateur":"Computer","Imprimante":"Printer","Serveur NAS":"NAS server","Générique":"Generic","Smart TV":"Smart TV"})[a]],
+ // divers
+ [/« Débloquer »/g,"« Unblock »"],[/« Bloquer »/g,"« Block »"],[/· Téléphones$/,"· Phones"],[/^sur (.+)$/,"over $1"],
+ [/dernier relevé il y a (.+)/,"last reading $1 ago"],[/(\d.*) ajoutés?$/,"$1 added"],
+ [/^(Lundi|Mardi|Mercredi|Jeudi|Vendredi|Samedi|Dimanche) : coupé$/,(m,a)=>({"Lundi":"Monday","Mardi":"Tuesday","Mercredi":"Wednesday","Jeudi":"Thursday","Vendredi":"Friday","Samedi":"Saturday","Dimanche":"Sunday"})[a]+": cut"],
+ [/\b(Lundi|Mardi|Mercredi|Jeudi|Vendredi|Samedi|Dimanche)\b/g,(m,a)=>({"Lundi":"Monday","Mardi":"Tuesday","Mercredi":"Wednesday","Jeudi":"Thursday","Vendredi":"Friday","Samedi":"Saturday","Dimanche":"Sunday"})[a]],
+ [/Pas d'internet/g,"No Internet"],[/Pas de restriction/g,"No restriction"],
+ // mots isolés restants (en dernier)
+ [/ jusqu'à /g," until "],[/^jusqu'à /,"until "],[/\bplanning\b/g,"schedule"],[/\bjour\b/g,"day"],[/\bmaintenant\b/g,"now"]
+];
+function tr(s){
+  if(LANG==="fr"||!s)return s;
+  const core=s.trim();if(!core)return s;
+  let r=TR_EXACT.get(core);
+  if(r==null){r=core;for(const [re,rep] of TR_RULES)r=r.replace(re,rep)}
+  return s.slice(0,s.indexOf(core[0]))+r+s.slice(s.lastIndexOf(core[core.length-1])+1);
+}
+const TR_ORIG=new WeakMap(),TR_ATTRS=["title","aria-label","placeholder"];
+function trNode(n){
+  if(n.nodeType===3){
+    const p=n.parentElement;if(!p||p.closest("script,style,[data-notr]"))return;
+    let o=TR_ORIG.get(n);if(!o||n.data!==o.shown)o={fr:n.data};
+    const v=tr(o.fr);o.shown=v;TR_ORIG.set(n,o);if(n.data!==v)n.data=v;
+  }else if(n.nodeType===1&&!n.closest("[data-notr]")){
+    let m=TR_ORIG.get(n);
+    for(const a of TR_ATTRS){
+      if(!n.hasAttribute(a))continue;m=m||{};
+      const cur=n.getAttribute(a);let o=m[a];if(!o||cur!==o.shown)o={fr:cur};
+      const v=tr(o.fr);o.shown=v;m[a]=o;if(cur!==v)n.setAttribute(a,v);
+    }
+    if(m)TR_ORIG.set(n,m);
+  }
+}
+function trTree(root){
+  if(!root)return;trNode(root);
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+  while(w.nextNode())trNode(w.currentNode);
+}
+const FLAG={fr:'<svg viewBox="0 0 3 2" aria-hidden="true"><rect width="1" height="2" fill="#0055A4"/><rect x="1" width="1" height="2" fill="#fff"/><rect x="2" width="1" height="2" fill="#EF4135"/></svg>',
+  en:'<svg viewBox="0 0 19 10" aria-hidden="true"><rect width="19" height="10" fill="#B22234"/><path d="M0 1.15h19M0 2.69h19M0 4.23h19M0 5.77h19M0 7.31h19M0 8.85h19" stroke="#fff" stroke-width=".77"/><rect width="7.6" height="5.38" fill="#3C3B6E"/><g fill="#fff"><circle cx="1.3" cy="1.1" r=".3"/><circle cx="3.8" cy="1.1" r=".3"/><circle cx="6.3" cy="1.1" r=".3"/><circle cx="2.55" cy="2.7" r=".3"/><circle cx="5.05" cy="2.7" r=".3"/><circle cx="1.3" cy="4.3" r=".3"/><circle cx="3.8" cy="4.3" r=".3"/><circle cx="6.3" cy="4.3" r=".3"/></g></svg>'};
+const TITLE_FR=document.title;
+function renderLang(){
+  const b=document.getElementById("lang");if(!b)return;
+  const other=LANG==="fr"?"en":"fr";
+  b.innerHTML=FLAG[LANG]+`<span>${LANG.toUpperCase()}</span>`;
+  b.title=LANG==="fr"?"Langue : français — passer en anglais (English)":"Language: English — switch to French (Français)";
+  b.setAttribute("aria-label",b.title);b.dataset.next=other;
+}
+function setLang(l){
+  LANG=LANGS.includes(l)?l:"fr";
+  try{localStorage.setItem("pchome-lang",LANG)}catch(e){}
+  document.documentElement.lang=LANG;document.title=tr(TITLE_FR);
+  renderLang();trTree(document.body);
+}
+document.documentElement.lang=LANG;
+new MutationObserver(recs=>{if(LANG==="fr")return;for(const r of recs){
+  if(r.type==="childList")r.addedNodes.forEach(trTree);else trNode(r.target)}})
+  .observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:TR_ATTRS});
+document.addEventListener("click",e=>{const b=e.target.closest("#lang");if(b)setLang(b.dataset.next)});
+renderLang();document.title=tr(TITLE_FR);if(LANG!=="fr")trTree(document.body);
+/* ---------- langue (FR / EN) : fin ---------- */
 /* ---------- icônes ---------- */
 const I=(p)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const ICON={
@@ -341,7 +564,7 @@ function notice(){
 function signal(rssi){if(rssi==null)return"";const n=rssi>=-55?4:rssi>=-65?3:rssi>=-75?2:1;let h="";for(let i=1;i<=4;i++)h+=`<i class="${i<=n?"on":""}" style="height:${3+i*2.2}px"></i>`;return `<span class="sig" title="${rssi} dBm">${h}</span>`}
 function who(x){
   const name=x.nickname||x.hostname||x.mac;
-  return `<div class="who" data-mac="${esc(x.mac)}" data-nick="${esc(x.nickname||"")}" data-host="${esc(x.hostname)}"><span class="name">${esc(name)}</span><button class="icon-btn edit" title="Renommer" aria-label="Renommer ${esc(name)}">${ICON.edit}</button>${x.nickname&&x.hostname?`<span class="orig">${esc(x.hostname)}</span>`:""}</div>`;
+  return `<div class="who" data-mac="${esc(x.mac)}" data-nick="${esc(x.nickname||"")}" data-host="${esc(x.hostname)}"><span class="name" data-notr>${esc(name)}</span><button class="icon-btn edit" title="Renommer" aria-label="Renommer ${esc(name)}">${ICON.edit}</button>${x.nickname&&x.hostname?`<span class="orig">${esc(x.hostname)}</span>`:""}</div>`;
 }
 function stateBadge(x){
   const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
