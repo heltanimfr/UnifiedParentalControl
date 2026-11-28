@@ -1,0 +1,162 @@
+openapi: 3.0.3
+info:
+  title: pc-home agent
+  version: 0.4.0
+  description: API de l'agent maison, lue par l'application Android. Aucune écriture sur la box ; seuls les noms d'usage sont écrits, dans l'agent.
+security:
+  - bearer: []
+paths:
+  /api/health:
+    get:
+      security: []
+      summary: État de la collecte
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  last_ok_ts: {type: number, nullable: true, description: dernière lecture réussie (epoch s)}
+                  last_error: {type: string, nullable: true}
+                  bbox_latency_s: {type: number, nullable: true}
+  /api/devices:
+    get:
+      summary: Appareils connus de la box
+      parameters:
+        - in: query
+          name: link
+          schema: {type: string, enum: [wifi, ethernet]}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  devices: {type: array, items: {$ref: "#/components/schemas/Device"}}
+  /api/devices/{mac}/nickname:
+    put:
+      summary: Donner un nom d'usage à un appareil (gardé par l'agent, jamais écrit sur la box)
+      parameters:
+        - in: path
+          name: mac
+          required: true
+          schema: {type: string, example: "02:00:00:00:00:01"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nickname: {type: string, nullable: true, maxLength: 40, description: vide ou null pour effacer}
+      responses:
+        "200": {description: nom enregistré}
+        "400": {description: MAC ou corps invalide, ou nom trop long}
+        "401": {description: jeton manquant ou faux}
+        "404": {description: appareil inconnu de l'agent}
+  /api/profiles:
+    get:
+      summary: Profils, avec le nombre d'appareils affectés
+      responses: {"200": {description: "{profiles: [Profile]}"}}
+    post:
+      summary: Créer un profil
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/ProfileIn"}}}}
+      responses: {"201": {description: profil créé}, "400": {description: invalide ou nom déjà pris}}
+  /api/profiles/{id}:
+    put:
+      summary: Remplacer un profil (nom, toujours libre, plages)
+      parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/ProfileIn"}}}}
+      responses: {"200": {description: OK}, "400": {description: invalide (Parents doit rester libre)}, "404": {description: inconnu}}
+    delete:
+      summary: Supprimer un profil ; ses appareils deviennent non gérés
+      parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
+      responses: {"200": {description: OK}, "404": {description: inconnu}, "409": {description: Parents ne se supprime pas}}
+  /api/devices/{mac}/profile:
+    put:
+      summary: Affecter un profil à un appareil (null = non géré)
+      parameters: [{in: path, name: mac, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {profile_id: {type: integer, nullable: true}}}}}}
+      responses: {"200": {description: OK}, "404": {description: appareil ou profil inconnu}, "409": {description: appareil protégé}}
+  /api/activity:
+    get:
+      summary: Consommation Wi-Fi par appareil
+      parameters:
+        - in: query
+          name: window
+          schema: {type: string, enum: [now, "5", "15", "30", "60"], default: "15"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  window: {type: string}
+                  unit: {type: string, description: unité non étalonnée}
+                  generated_at: {type: number}
+                  devices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        mac: {type: string}
+                        name: {type: string, description: nom d'usage s'il existe, sinon nom donné par la box}
+                        nickname: {type: string, nullable: true}
+                        hostname: {type: string}
+                        link: {type: string}
+                        active: {type: boolean}
+                        rssi: {type: integer, nullable: true}
+                        parental_enable: {type: boolean, description: contrôle parental de la box activé pour l'appareil}
+                        parental_status: {type: string, example: Allowed}
+                        tx: {type: number}
+                        rx: {type: number}
+                        total: {type: number}
+        "400": {description: fenêtre inconnue}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    ProfileIn:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 30}
+        always_free: {type: boolean, default: false}
+        windows:
+          type: array
+          description: plages autorisées ; jour 0 = lundi ; fin exclue ; pas de passage de minuit
+          items: {type: object, properties: {day: {type: integer, minimum: 0, maximum: 6}, start: {type: string, example: "15:00"}, end: {type: string, example: "16:00"}}}
+    Device:
+      type: object
+      properties:
+        mac: {type: string}
+        nickname: {type: string, nullable: true}
+        hostname: {type: string}
+        ip: {type: string}
+        link: {type: string, example: "Wifi 5"}
+        is_wifi: {type: boolean}
+        active: {type: boolean}
+        band: {type: string, nullable: true}
+        rssi: {type: integer, nullable: true}
+        link_rate: {type: integer, nullable: true}
+        tx_usage: {type: integer}
+        rx_usage: {type: integer}
+        device_type: {type: string}
+        manufacturer: {type: string}
+        parental_enable: {type: boolean}
+        parental_status: {type: string}
+        first_seen: {type: number}
+        protected: {type: boolean}
+        profile_id: {type: integer, nullable: true}
+        profile_name: {type: string, nullable: true}
+        desired: {type: string, nullable: true, enum: [free, blocked], description: état voulu par le profil maintenant (non appliqué en 0.4) ; null = non géré}
+        desired_until: {type: string, nullable: true, description: prochain changement (ISO, heure locale)}
+        eth_port: {type: integer, nullable: true}
+        eth_speed: {type: integer, nullable: true}
+        last_seen: {type: number}

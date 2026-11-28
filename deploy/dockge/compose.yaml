@@ -1,0 +1,43 @@
+# Stack Dockge « pchome » : agent de contrôle parental de la maison.
+# Les réglages (dont le mot de passe de la box) sont dans le .env de la stack, éditable dans Dockge.
+services:
+  pchome-agent:
+    image: pchome-agent:${PCHOME_VERSION:-0.19.1}
+    container_name: pchome-agent
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # Réseau de l'hôte. N'est plus requis depuis 0.15.0 (le contrôle PS4 passe par le cloud
+    # Sony en HTTPS sortant, l'ancien DDP local est retiré) ; conservé tel quel pour éviter de
+    # réintroduire un mapping de port. La page est servie directement sur LISTEN_PORT de l'hôte.
+    network_mode: host
+    environment:
+      # Valeurs de départ : celles enregistrées dans l'onglet Réglages de la page passent devant.
+      BBOX_PASSWORD: ${BBOX_PASSWORD:-}
+      BBOX_IP: ${BBOX_IP:-192.168.1.254}
+      APP_TOKEN: ${APP_TOKEN:-}
+      # Connexion à la page : identifiant ; mot de passe = AUTH_PASSWORD, ou la date du jour JJMMAAAA s'il est vide
+      AUTH_USER: ${AUTH_USER:-parent}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
+      ENFORCE: ${ENFORCE:-off}
+      PROTECTED_MACS: ${PROTECTED_MACS:-}
+      NINTENDO_SESSION_TOKEN: ${NINTENDO_SESSION_TOKEN:-}
+      NINTENDO_MAC: ${NINTENDO_MAC:-}
+      NINTENDO_DEVICE_ID: ${NINTENDO_DEVICE_ID:-}
+      # PlayStation : contrôle parental via le cloud Sony Family (npsso du gestionnaire de
+      # famille + compte enfant, saisis dans l'onglet Réglages → stockés en base). Ici, seulement
+      # la ou les MAC de la PS4 (pour afficher le contrôle sur sa fiche) et la limite « Débloquer ».
+      PS4_MAC: ${PS4_MAC:-}
+      PS4_UNLOCK_MIN: ${PS4_UNLOCK_MIN:-240}
+      TIMEZONE: ${TIMEZONE:-Europe/Paris}
+      TZ: ${TIMEZONE:-Europe/Paris}
+      DB_PATH: /data/pchome.sqlite
+      LISTEN_HOST: 0.0.0.0
+      LISTEN_PORT: "${PCHOME_PORT:-8091}"
+      POLL_HOSTS_S: ${POLL_HOSTS_S:-10}
+      POLL_STATS_S: ${POLL_STATS_S:-60}
+    # La box répond sous ce nom avec un certificat valide ; on force son adresse IPv4
+    # (le DNS de la box renvoie aussi une IPv6, non routée ici).
+    extra_hosts:
+      - "mabbox.bytel.fr:${BBOX_IP:-192.168.1.254}"
+    volumes:
+      - ./data:/data

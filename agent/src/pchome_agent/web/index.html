@@ -1,0 +1,867 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maison · Contrôle parental</title>
+<style>
+/* Mise en page : en-tête avec état de l'agent, onglets collants, puis cartes d'appareils.
+   Polices système uniquement : la page tourne sur le réseau local, sans appel extérieur. */
+:root{
+  --bg:#f3f5f8; --surface:#ffffff; --surface-2:#f7f9fb; --ink:#13202a; --muted:#64737e; --line:#e2e7ec;
+  --accent:#3b5bdb; --accent-soft:#e7ecff;
+  --ok:#14915a; --ok-soft:#e3f5ec; --bad:#d23f48; --bad-soft:#fde8e9; --warn:#a86b12; --warn-soft:#fbf1df;
+  --wifi:#3b5bdb; --eth:#a86b12;
+  --shadow:0 1px 2px rgba(19,32,42,.05),0 4px 14px rgba(19,32,42,.05);
+  --f-ui:"Segoe UI Variable Text","Segoe UI","SF Pro Text",system-ui,-apple-system,Roboto,sans-serif;
+  --f-display:"Segoe UI Variable Display","Segoe UI","SF Pro Display",system-ui,-apple-system,Roboto,sans-serif;
+  --f-mono:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0d1419; --surface:#141e25; --surface-2:#18242c; --ink:#e6edf2; --muted:#93a3ae; --line:#26343e;
+  --accent:#8ea2ff; --accent-soft:#1d2752;
+  --ok:#4fd08f; --ok-soft:#11301f; --bad:#ff7b82; --bad-soft:#3a1a1d; --warn:#e5b25d; --warn-soft:#33270f;
+  --wifi:#8ea2ff; --eth:#e5b25d; --shadow:none; color-scheme:dark}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-ui);-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+.wrap{max-width:760px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+
+/* En-tête */
+header{padding-block:22px 6px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:40px;height:40px;border-radius:12px;background:var(--accent);display:grid;place-items:center;color:#fff}
+.logo svg{width:22px;height:22px}
+h1{font:700 21px/1.2 var(--f-display);margin:0;letter-spacing:-.01em}
+.subtitle{color:var(--muted);font-size:13px}
+.status{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;font-size:13px;font-weight:600;background:var(--surface);border:1px solid var(--line)}
+.status i{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+.status.on i{background:var(--ok);box-shadow:0 0 0 4px var(--ok-soft)}
+.status.dry i{background:var(--warn);box-shadow:0 0 0 4px var(--warn-soft)}
+.status.bad i{background:var(--bad);box-shadow:0 0 0 4px var(--bad-soft)}
+
+/* Onglets */
+nav.tabs{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);padding-block:10px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.seg{display:flex;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:4px;box-shadow:var(--shadow)}
+.seg button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;border:0;background:transparent;border-radius:10px;padding:9px 6px;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
+.seg button svg{width:17px;height:17px}
+.seg button[aria-pressed=true]{background:var(--accent);color:#fff}
+.seg button:not([aria-pressed=true]):hover{background:var(--surface-2);color:var(--ink)}
+.seg button:focus-visible,.chip:focus-visible,.btn:focus-visible,.icon-btn:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.windows{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+.chip:disabled{opacity:.45;cursor:not-allowed}
+.toolrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:10px}
+.toolrow .windows{margin-top:0}
+.toolrow #sort{margin-left:auto}
+.toolrow [hidden],.toolrow[hidden]{display:none}
+.sort-lbl{align-self:center;font-size:13px;color:var(--muted);margin-right:2px}
+
+main{display:flex;flex-direction:column;gap:14px;padding-block:6px 40px}
+
+/* Chiffres clés */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow);min-width:0}
+.stat b{display:block;font:700 22px/1.2 var(--f-display);font-variant-numeric:tabular-nums}
+.stat span{color:var(--muted);font-size:12.5px}
+.stat.cut b{color:var(--bad)} .stat.free b{color:var(--ok)}
+
+/* Bandeaux */
+.notice{display:flex;gap:10px;align-items:flex-start;border-radius:14px;padding:12px 14px;font-size:13.5px;border:1px solid var(--line);background:var(--surface)}
+.notice svg{flex:none;width:18px;height:18px;margin-top:1px}
+.notice.warn{background:var(--warn-soft);border-color:transparent;color:var(--ink)} .notice.warn svg{color:var(--warn)}
+.notice.bad{background:var(--bad-soft);border-color:transparent} .notice.bad svg{color:var(--bad)}
+.notice.info svg{color:var(--muted)}
+
+/* Cartes appareils */
+.list{display:flex;flex-direction:column;gap:10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:var(--shadow)}
+.dev{display:grid;grid-template-columns:44px 1fr auto;gap:4px 12px;align-items:start}
+.avatar{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);position:relative}
+.avatar.eth{background:var(--warn-soft);color:var(--eth)}
+.avatar svg{width:22px;height:22px}
+.avatar .live{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border-radius:50%;background:var(--ok);border:2px solid var(--surface)}
+.who{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.name{font:650 15.5px/1.3 var(--f-display);overflow-wrap:anywhere}
+.icon-btn{border:0;background:transparent;color:var(--muted);border-radius:8px;width:28px;height:28px;display:grid;place-items:center;cursor:pointer;opacity:.55}
+.icon-btn svg{width:15px;height:15px}
+.card:hover .icon-btn,.icon-btn:focus-visible{opacity:1}
+.icon-btn:hover{background:var(--surface-2);color:var(--accent)}
+.orig{font:12px var(--f-mono);color:var(--muted)}
+.who input{font:650 15px var(--f-display);padding:5px 8px;border:1.5px solid var(--accent);border-radius:9px;background:var(--surface-2);width:16em;max-width:100%}
+.kind{color:var(--muted);font-size:13px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--muted);font-size:12.5px;margin-top:4px}
+.facts .mono{font-family:var(--f-mono)}
+.sig{display:inline-flex;gap:2px;align-items:flex-end;height:12px;margin-right:4px;vertical-align:-1px}
+.sig i{width:3px;border-radius:1px;background:var(--line)} .sig i.on{background:var(--wifi)}
+.usage{text-align:right;min-width:88px}
+.usage b{display:block;font:700 16px/1.2 var(--f-display);font-variant-numeric:tabular-nums}
+.usage small{color:var(--muted);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.bar{grid-column:2/-1;height:5px;border-radius:3px;background:var(--surface-2);overflow:hidden;margin-top:8px}
+.bar span{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 60%,var(--ok)))}
+.foot{grid-column:2/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.pselect{appearance:none;-webkit-appearance:none;border:1px solid var(--line);background:var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364737e' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;border-radius:999px;padding:5px 30px 5px 12px;font-size:13px;font-weight:600;cursor:pointer;max-width:100%}
+.lock{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;background:var(--surface-2);border:1px solid var(--line)}
+.lock svg{width:13px;height:13px}
+.state{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:12.5px;font-weight:650}
+.state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.state.free{background:var(--ok-soft);color:var(--ok)} .state.blocked{background:var(--bad-soft);color:var(--bad)}
+.boxstate{color:var(--muted);font-size:12px;margin-left:auto}
+.cinfo{color:var(--muted);font-size:12.5px}
+.ctodo{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px dashed var(--line);border-radius:999px;padding:4px 10px;opacity:.7;cursor:help}
+.hright{display:flex;align-items:center;gap:8px}.btn.logout{padding:6px 10px;font-size:12.5px}
+.login{max-width:420px;margin:24px auto}.login .field input{border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:9px 12px;font-size:15px}
+body.locked nav.tabs,body.locked main{display:none}
+.mf{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px}
+.mf svg{width:11px;height:11px}.mf.ok{background:var(--ok-soft,var(--surface-2));color:var(--ok)}.mf.bad{background:var(--bad-soft);color:var(--bad)}
+.boxstate.mismatch{color:var(--warn);font-weight:600}
+.dev.off{opacity:.62}
+details.offline summary{cursor:pointer;color:var(--muted);font-weight:650;font-size:14px;padding:6px 2px;list-style:none;display:flex;align-items:center;gap:6px}
+details.offline summary::-webkit-details-marker{display:none}
+details.offline summary svg{width:14px;height:14px;transition:transform .15s}
+details.offline[open] summary svg{transform:rotate(90deg)}
+details.offline .list{margin-top:8px}
+
+/* Plannings */
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.toolbar h2{font:700 17px var(--f-display);margin:0}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 14px;font-weight:650;font-size:13.5px;cursor:pointer}
+.btn svg{width:15px;height:15px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--bad)}
+.btn.danger.confirm{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn:hover{filter:brightness(.97)}
+.pcard{display:flex;flex-direction:column;gap:12px}
+.phead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.phead h3{font:700 16.5px var(--f-display);margin:0;display:flex;align-items:center;gap:8px}
+.tag{font-size:11.5px;font-weight:650;padding:2px 8px;border-radius:999px;background:var(--surface-2);color:var(--muted);border:1px solid var(--line)}
+.pmeta{color:var(--muted);font-size:13px;text-align:right}
+.pmeta b{color:var(--ink)}
+.week{display:flex;flex-direction:column;gap:5px}
+.wk{display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:center;font-size:12px;font-weight:650;color:var(--muted)}
+.track{position:relative;height:14px;border-radius:7px;background:var(--bad-soft);overflow:hidden}
+.track span{position:absolute;top:0;bottom:0;background:var(--ok);border-radius:7px}
+.track::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(25% - 1px),color-mix(in srgb,var(--surface) 70%,transparent) calc(25% - 1px) 25%)}
+.axis{display:flex;justify-content:space-between;margin-left:44px;font:11px var(--f-mono);color:var(--muted)}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.actions-row{display:flex;gap:8px;flex-wrap:wrap}
+.fixed-note{color:var(--muted);font-size:13px}
+
+/* Éditeur */
+.editor{display:flex;flex-direction:column;gap:14px}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:13px;font-weight:650;color:var(--muted)}
+.field input[type=text]{border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:9px 12px;font:650 16px var(--f-display)}
+.field input[type=password],.field input[type=url],.field select{border:1px solid var(--line);background:var(--surface-2);border-radius:10px;padding:9px 12px;font-size:15px}
+.set{display:flex;flex-direction:column;gap:12px}
+.set h3{font:700 16px var(--f-display);margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.set p{margin:0;color:var(--muted);font-size:13.5px}
+.set .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.set .row .field{flex:1 1 220px}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.mode{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);text-align:left;cursor:pointer}
+.mode b{display:block;font-size:14px}.mode small{color:var(--muted);font-size:12.5px}
+.mode[aria-pressed=true]{border-color:var(--accent);background:var(--surface-2)}
+.checks{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;max-height:360px;overflow:auto}
+.checks label{display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer;font-size:14px}
+.checks label+label{border-top:1px solid var(--line)}
+.checks input{width:17px;height:17px;accent-color:var(--accent);flex:none}
+.checks small{color:var(--muted);margin-left:auto;font-size:12.5px;text-align:right}
+.ok-txt{color:var(--ok)}.bad-txt{color:var(--bad)}
+.steps{margin:0;padding-left:20px;font-size:14px;display:flex;flex-direction:column;gap:6px}
+.steps a{color:var(--accent);font-weight:650;word-break:break-all}
+.switch{display:flex;align-items:center;gap:10px;font-weight:600;cursor:pointer}
+.switch input{width:18px;height:18px;accent-color:var(--accent)}
+.days{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.day{display:grid;grid-template-columns:92px 1fr;gap:10px;padding:10px 12px;align-items:start}
+.day+.day{border-top:1px solid var(--line)}
+.day>span{font-weight:650;font-size:14px;padding-top:5px}
+.ranges{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.range{display:inline-flex;align-items:center;gap:6px;background:var(--ok-soft);border-radius:10px;padding:4px 6px 4px 10px}
+.range select{appearance:none;-webkit-appearance:none;border:0;background:transparent;font:600 14px var(--f-mono);color:var(--ink);padding:2px 1px;cursor:pointer;border-radius:5px}
+.range select:hover{background:var(--surface)}
+.range .t{display:inline-flex;align-items:center}
+.range .x{border:0;background:transparent;color:var(--muted);cursor:pointer;border-radius:6px;width:24px;height:24px;display:grid;place-items:center}
+.range .x:hover{color:var(--bad);background:var(--surface)}
+.range .x svg{width:13px;height:13px}
+.add{border:1px dashed var(--line);background:transparent;color:var(--accent);border-radius:10px;padding:5px 10px;font-size:13px;font-weight:650;cursor:pointer}
+.closed-day{color:var(--muted);font-size:13px;padding-top:5px}
+
+/* Journal */
+.journal{display:flex;flex-direction:column}
+.jrow{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:9px 0;font-size:13px}
+.jrow+.jrow{border-top:1px solid var(--line)}
+.jdot{width:10px;height:10px;border-radius:50%;margin-top:5px}
+.jdot.cut{background:var(--bad)} .jdot.free{background:var(--ok)}
+.jdot.ok{background:var(--ok)} .jdot.info{background:var(--muted)} .jdot.warn{background:var(--warn)} .jdot.error{background:var(--bad)}
+.jsrc{display:inline-block;min-width:52px;font-size:11.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);margin-right:6px;text-align:center}
+.jrow.error b,.jrow.error span.msg{color:var(--bad)}
+.jrow small{color:var(--muted)}
+.empty{color:var(--muted);font-size:13.5px;text-align:center;padding:18px}
+
+/* Message */
+#toast{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:12px;font-size:13.5px;box-shadow:0 8px 30px rgba(0,0,0,.25);max-width:calc(100% - 32px);z-index:20}
+footer{color:var(--muted);font-size:12px;padding-bottom:28px}
+@media (max-width:360px){.seg button span.lbl{display:none}}
+@media (max-width:520px){
+  .stats{grid-template-columns:repeat(3,1fr)} .stat b{font-size:19px}
+  .dev{grid-template-columns:40px 1fr} .avatar{width:40px;height:40px}
+  .usage{grid-column:2;text-align:left;display:flex;gap:8px;align-items:baseline}
+  .day{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="top">
+      <div class="brand">
+        <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 15.5a3.5 3.5 0 0 1 5 0"/><circle cx="12" cy="18" r=".6" fill="currentColor"/></svg></div>
+        <div><h1>Maison</h1><div class="subtitle" id="sub">Chargement…</div></div>
+      </div>
+      <div class="hright"><div class="status" id="status"><i></i><span>…</span></div><button class="btn logout" id="logout" hidden title="Se déconnecter">Déconnexion</button></div>
+    </div>
+  </header>
+  <div id="login" class="login" hidden>
+    <form class="card set" id="loginform" autocomplete="on">
+      <h3>Connexion</h3>
+      <p>Contrôle parental de la maison : identifiez-vous.</p>
+      <div class="field"><label for="l-user">Identifiant</label><input type="text" id="l-user" autocomplete="username" required></div>
+      <div class="field"><label for="l-pw">Mot de passe</label><input type="password" id="l-pw" autocomplete="current-password" required></div>
+      <div><button class="btn primary" type="submit">Se connecter</button></div>
+      <p class="bad-txt" id="l-err" hidden></p>
+    </form>
+  </div>
+  <nav class="tabs" aria-label="Sections">
+    <div class="seg" id="kind" role="tablist"></div>
+    <div class="toolrow">
+      <div class="windows" id="seg" aria-label="Fenêtre de temps"></div>
+      <div class="windows" id="confseg" aria-label="Sections des réglages"></div>
+      <div class="windows" id="sort" aria-label="Tri des appareils"><span class="sort-lbl">Trier par</span></div>
+    </div>
+  </nav>
+  <main id="main"></main>
+  <footer>Page servie par l'agent maison. Les noms d'appareils sont gardés par l'agent ; la box applique les coupures. Débits en Mb/s, volumes en Mo / Go estimés (relevés toutes les 10 s).</footer>
+</div>
+<div id="toast" hidden role="status"></div>
+<script>
+/* ---------- icônes ---------- */
+const I=(p)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const ICON={
+  wifi:I('<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><path d="M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r=".8" fill="currentColor"/>'),
+  eth:I('<rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 16v4M16 16v4M12 16v4M8 8h8"/>'),
+  prof:I('<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M8 14h3M8 17h6"/>'),
+  phone:I('<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>'),
+  laptop:I('<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>'),
+  tv:I('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>'),
+  camera:I('<circle cx="12" cy="10" r="6"/><circle cx="12" cy="10" r="2"/><path d="M8 21h8M12 16v5"/>'),
+  printer:I('<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>'),
+  game:I('<path d="M7 9h10a4 4 0 0 1 4 4v1a3 3 0 0 1-5.2 2L14 14h-4l-1.8 2A3 3 0 0 1 3 14v-1a4 4 0 0 1 4-4Z"/><path d="M8 11.5v3M6.5 13h3M16 12h.01M17.5 14h.01"/>'),
+  speaker:I('<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><circle cx="12" cy="14" r="3.5"/><path d="M12 6.5h.01"/>'),
+  server:I('<rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/>'),
+  chip:I('<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
+  edit:I('<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/>'),
+  lock:I('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  plus:I('<path d="M12 5v14M5 12h14"/>'),
+  x:I('<path d="M6 6l12 12M18 6 6 18"/>'),
+  info:I('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
+  alert:I('<path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17h.01"/>'),
+  chev:I('<path d="m9 6 6 6-6 6"/>'),
+  clock:I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  gear:I('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>'),
+};
+function deviceIcon(x){
+  const t=((x.device_type||"")+" "+(x.manufacturer||"")+" "+(x.nickname||"")+" "+(x.hostname||"")).toLowerCase();
+  if(/t[ée]l[ée]phone|phone|poco|redmi|xiaomi|samsung galaxy|tel /.test(t))return ICON.phone;
+  if(/imprimante|printer|brother|canon|epson|hp /.test(t))return ICON.printer;
+  if(/cam[ée]ra|ezviz|camera/.test(t))return ICON.camera;
+  if(/console|switch|nintendo|playstation|sony|xbox/.test(t))return ICON.game;
+  if(/streaming|shield|tv|d[ée]codeur|audio-vid|chromecast/.test(t))return ICON.tv;
+  if(/audio|enceinte|speaker|link1/.test(t))return ICON.speaker;
+  if(/nas|serveur|server/.test(t))return ICON.server;
+  if(/ordinateur|laptop|thinkpad|lenovo|lcfc|pc|ryzen|portable/.test(t))return ICON.laptop;
+  return ICON.chip;
+}
+/* ---------- état ---------- */
+const KINDS=[["wifi","Wi-Fi",ICON.wifi],["eth","Ethernet",ICON.eth],["act","Temps",ICON.clock],["prof","Réglages",ICON.gear]];
+const UW=[["12h","½ journée"],["24h","1 jour"],["48h","2 jours"],["168h","1 semaine"]];
+const CONFS=[["prof","Plannings"],["box","Box"],["nin","Switch"],["ps4","PS4"],["tv","TV"],["phone","Téléphones"],["log","Journal"]];
+const W=[["now","Maintenant"],["5","5 min"],["15","15 min"],["30","30 min"],["60","1 h"]];
+const DAYS=["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"],DAYS_L=["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"];
+let conf="prof",JSRC="all",JROUT=false,SET=null,ALLDEV=[],NLOGIN=null,sortBy="name",kind="wifi",win="15",uwin="24h",editing=false,editor=null,PROFILES=[],ACTIONS=[],ENF={mode:"off"},NIN={configured:false},PS4={configured:false},PS4CH=null,TV={configured:false},PH={configured:false,until:{}};
+try{const k=localStorage.getItem("pchome-kind");kind=["wifi","eth","act","prof"].includes(k)?k:"wifi";win=localStorage.getItem("pchome-win")||"15";if(UW.some(w=>w[0]===localStorage.getItem("pchome-uwin")))uwin=localStorage.getItem("pchome-uwin");sortBy=localStorage.getItem("pchome-sort")==="rate"?"rate":"name";const c=localStorage.getItem("pchome-conf");if(CONFS.some(x=>x[0]===c))conf=c}catch(e){}
+let offlineOpen=false;try{offlineOpen=localStorage.getItem("pchome-offline")==="1"}catch(e){}
+{const h=location.hash.slice(1);if(["wifi","eth","act","prof"].includes(h))kind=h}
+const token=new URLSearchParams(location.search).get("token");
+const auth=()=>token?{Authorization:"Bearer "+token}:{};
+const $=id=>document.getElementById(id), main=$("main");
+const fr=(v,d)=>v.toFixed(d).replace(".",",");
+function bytes(v){if(v>=1e9)return fr(v/1e9,2)+" Go";if(v>=1e6)return fr(v/1e6,1)+" Mo";if(v>=1e3)return fr(v/1e3,0)+" ko";return Math.round(v)+" o"}
+function mbps(v){return v>=10?fr(v,0)+" Mb/s":v>=0.1?fr(v,1)+" Mb/s":fr(v*1000,0)+" kb/s"}
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function hm(s){const[h,m]=s.split(":").map(Number);return h*60+m}
+function dur(m){const h=Math.floor(m/60),r=m%60;return h?(r?`${h} h ${r}`:`${h} h`):`${r} min`}
+function hhmm(iso){return iso?iso.slice(11,16):""}
+function dayOf(iso){if(!iso)return"";const d=new Date(iso),t=new Date();return d.toDateString()===t.toDateString()?"":DAYS_L[(d.getDay()+6)%7].toLowerCase()+" "}
+let toastT;function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,5000)}
+class NeedLogin extends Error{}
+async function getJSON(u){const r=await fetch(u,{headers:auth(),credentials:"same-origin"});if(r.status===401)throw new NeedLogin();if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}
+async function send(method,u,body){const r=await fetch(u,{method,credentials:"same-origin",headers:{...auth(),"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});if(r.status===401&&!u.endsWith("/api/login")){showLogin();throw new Error("connexion requise")}if(!r.ok){let m="HTTP "+r.status;try{m=(await r.json()).error||m}catch(e){}throw new Error(m)}return r.json()}
+
+/* ---------- onglets ---------- */
+KINDS.forEach(([k,l,ic])=>{const b=document.createElement("button");b.role="tab";b.dataset.k=k;b.innerHTML=ic+`<span class="lbl">${l}</span>`;b.setAttribute("aria-label",l);b.onclick=()=>{kind=k;try{localStorage.setItem("pchome-kind",k)}catch(e){}editor=null;editing=false;load()};$("kind").append(b)});
+[["name","Nom"],["rate","Débit"]].forEach(([k,l])=>{const b=document.createElement("button");b.className="chip";b.dataset.k=k;b.textContent=l;b.onclick=()=>{sortBy=k;try{localStorage.setItem("pchome-sort",k)}catch(e){}load()};$("sort").append(b)});
+CONFS.forEach(([k,l])=>{const b=document.createElement("button");b.className="chip";b.dataset.k=k;b.textContent=l;b.onclick=()=>{conf=k;NLOGIN=null;try{localStorage.setItem("pchome-conf",k)}catch(e){}editor=null;editing=false;load()};$("confseg").append(b)});
+W.forEach(([k,l])=>{const b=document.createElement("button");b.className="chip";b.dataset.k=k;b.textContent=l;b.onclick=()=>{win=k;try{localStorage.setItem("pchome-win",k)}catch(e){}load()};$("seg").append(b)});
+
+/* ---------- morceaux ---------- */
+function statusChip(){
+  const e=ENF||{mode:"off"},s=$("status");
+  let cls="",txt="Application arrêtée";
+  if(e.mode==="on"&&e.scheduler_ok){cls="on";txt="Plannings appliqués"}
+  else if(e.mode==="on"){cls="bad";txt="Application suspendue"}
+  else if(e.mode==="dry"){cls="dry";txt="Simulation"}
+  s.className="status "+cls;s.lastElementChild.textContent=txt;
+}
+function notice(){
+  const e=ENF||{mode:"off"};
+  if(e.mode==="on"&&e.scheduler_ok)return e.last_error?`<div class="notice bad">${ICON.alert}<div>Dernière erreur de l'agent : ${esc(e.last_error)}</div></div>`:"";
+  if(e.mode==="on")return `<div class="notice bad">${ICON.alert}<div><b>Application suspendue</b> : ${esc(e.last_error||"planning de la box à vérifier")}.</div></div>`;
+  if(e.mode==="dry")return `<div class="notice warn">${ICON.info}<div><b>Simulation</b> : l'agent note dans le journal ce qu'il ferait, sans rien envoyer à la box.</div></div>`;
+  return `<div class="notice warn">${ICON.info}<div><b>Application arrêtée</b> : l'état voulu par les plannings est calculé, mais pas envoyé à la box.</div></div>`;
+}
+function signal(rssi){if(rssi==null)return"";const n=rssi>=-55?4:rssi>=-65?3:rssi>=-75?2:1;let h="";for(let i=1;i<=4;i++)h+=`<i class="${i<=n?"on":""}" style="height:${3+i*2.2}px"></i>`;return `<span class="sig" title="${rssi} dBm">${h}</span>`}
+function who(x){
+  const name=x.nickname||x.hostname||x.mac;
+  return `<div class="who" data-mac="${esc(x.mac)}" data-nick="${esc(x.nickname||"")}" data-host="${esc(x.hostname)}"><span class="name">${esc(name)}</span><button class="icon-btn edit" title="Renommer" aria-label="Renommer ${esc(name)}">${ICON.edit}</button>${x.nickname&&x.hostname?`<span class="orig">${esc(x.hostname)}</span>`:""}</div>`;
+}
+function stateBadge(x){
+  const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
+  const added=x.console==="tv"||x.console==="phone";   // TV and phones: the rule is the added time, not a console
+  const by=x.desired_by==="console"?` title="${added?"Temps ajouté":"Internet suit la console"} : ${esc(x.desired_reason||"")}"`:"";
+  return `<span class="state ${x.desired}"${by}>${x.desired==="free"?"Internet autorisé":"Internet coupé"}${x.desired_by==="console"?(added?" (temps ajouté)":" (console)"):""}${until}</span>`;
+}
+function boxState(x){
+  const cut=!!x.parental_enable, want=x.desired==="blocked";
+  if(cut===want)return `<span class="boxstate">box : ${cut?"coupé":"autorisé"}</span>`;
+  return `<span class="boxstate mismatch" title="La box n'est pas encore dans l'état voulu">box : ${cut?"coupé":"autorisé"} · à appliquer</span>`;
+}
+function profileCtl(x){
+  if(x.protected)return `<span class="lock" title="Appareil protégé : jamais coupé">${ICON.lock}${esc(x.profile_name)}</span>`;
+  const opts=PROFILES.map(p=>`<option value="${p.id}" ${p.id===x.profile_id?"selected":""}>${esc(p.name)}${p.system===2&&x.profile_default&&p.id===x.profile_id?" (par défaut)":""}</option>`).join("");
+  return `<select class="pselect" data-mac="${esc(x.mac)}" aria-label="Planning de ${esc(x.nickname||x.hostname)}">${opts}</select>`;
+}
+/* Console : bloquée / débloquée (règle de tous les jours), +N min à partir de maintenant.
+   Switch = API Nintendo (limite de temps + Internet) ; PS4 = Internet (box) + mise en veille locale. */
+function consoleSelect(kind,cur,waiting,choices,freeLabel,endLabel){
+  const opts=[["",cur],...(endLabel?[["plan",endLabel]]:[]),["block","Bloquer"],["free",freeLabel||"Débloquer (suit le planning)"],
+    ...(choices||[]).map(m=>["+"+m,"+ "+dur(m)+" maintenant"])];
+  return `<select class="pselect cselect" data-kind="${kind}" ${waiting?"disabled title=\"Commande en cours d'envoi à la console : menu disponible dès qu'elle l'a reçue\"":""} aria-label="Console : bloquer, débloquer ou ajouter du temps">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
+}
+function consoleTodo(where){
+  return `<span class="cselect ctodo" title="Connexion ${where} à configurer dans Réglages → ${where}">⚙ ${where} : à configurer</span>`;
+}
+function consoleCtl(x){
+  if(!x.console)return "";
+  if(x.console==="ps4")return PS4.configured?ps4Ctl(x):consoleTodo("PlayStation");
+  if(x.console==="tv")return tvCtl(x);
+  if(x.console==="phone")return phoneCtl(x);
+  if(!NIN.configured)return consoleTodo("Switch");
+  const c=NIN.console;
+  if(!c)return `<span class="boxstate mismatch" title="${esc(NIN.last_error||"")}">Nintendo : ${NIN.last_error?"injoignable":"connexion…"}</span>`;
+  const mode=NIN.mode||(c.limit_min==null?"unlocked":"blocked");
+  let cur=mode==="blocked"?"Bloquée":mode==="unlocked"?"Débloquée (planning)":c.remaining_min>0?`Reste ${dur(c.remaining_min)}`:"Temps écoulé";
+  const waiting=NIN.command&&["sending","accepted"].includes(NIN.command.status);
+  if(waiting)cur=`Envoi en cours (${NIN.command.label})…`;
+  const sel=consoleSelect("nin",cur,waiting,NIN.extra_choices||[15,30,60,120,180],null,mode==="extra"?"Arrêter le temps ajouté (retour à Bloquée)":null);
+  const info=[`joué ${dur(c.played_min)}`];
+  if(mode==="extra"&&c.ends_at)info.push(`s'arrête vers ${new Date(c.ends_at*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}, puis bloquée`);
+  return sel+`<span class="cinfo${NIN.last_error?" mismatch":""}" title="${esc(NIN.last_error||"Temps de jeu compté par Nintendo ; l'heure d'arrêt recule si la console est en pause")}">${info.join(" · ")}</span>`;
+}
+/* TV : suit son planning ; « +N » ouvre Internet N min de plus (cumulable), puis retour au planning. */
+const tvTime=ts=>new Date(ts*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"});
+function tvCtl(x){
+  const until=TV.until,plan=x.profile_name||TV.profile_name||"planning";
+  const cur=until?`TV : jusqu'à ${tvTime(until)}`:`TV : planning ${plan}`;
+  const opts=[["",cur],...(until?[["plan",`Revenir au planning ${plan} maintenant`]]:[]),
+    ...(TV.extra_choices||[30,60,120,180]).map(m=>["+"+m,"+ "+dur(m)+(until?" (en plus)":" maintenant")])];
+  const sel=`<select class="pselect cselect" data-kind="tv" aria-label="TV : ajouter du temps ou revenir au planning">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
+  const info=until?`Internet ouvert jusqu'à ${tvTime(until)}, puis planning ${plan}`:`suit le planning ${plan}`;
+  return sel+`<span class="cinfo" title="Temps ajouté : Internet ouvert sur la TV quel que soit le planning, puis retour automatique au planning">${esc(info)}</span>`;
+}
+/* Téléphone d'enfant : suit son propre planning ; « +N » ouvre Internet N min de plus (minuteur par téléphone), puis retour au planning. */
+function phoneCtl(x){
+  const until=(PH.until||{})[x.mac],plan=x.profile_name||"planning";
+  const cur=until?`Téléphone : jusqu'à ${tvTime(until)}`:`Téléphone : planning ${plan}`;
+  const opts=[["",cur],...(until?[["plan",`Revenir au planning ${plan} maintenant`]]:[]),
+    ...(PH.extra_choices||[30,60,120]).map(m=>["+"+m,"+ "+dur(m)+(until?" (en plus)":" maintenant")])];
+  const sel=`<select class="pselect cselect" data-kind="phone" data-mac="${esc(x.mac)}" aria-label="Téléphone : ajouter du temps ou revenir au planning">${opts.map(([v,l],i)=>`<option value="${v}" ${i===0?"selected hidden":""}>${esc(l)}</option>`).join("")}</select>`;
+  const info=until?`Internet ouvert jusqu'à ${tvTime(until)}, puis planning ${plan}`:`suit le planning ${plan}`;
+  return sel+`<span class="cinfo" title="Temps ajouté : Internet ouvert sur ce téléphone quel que soit son planning, puis retour automatique au planning">${esc(info)}</span>`;
+}
+function ps4Ctl(x){
+  if(!PS4.configured)return "";
+  const ch=PS4.child,err=PS4.last_error,need=PS4.needs_reconnect;
+  const waiting=PS4.command&&PS4.command.status==="sending";
+  const unlock=dur(PS4.unlock_min||240);
+  const hasLimit=ch&&ch.limit_min!=null;
+  // État affiché = le choix pc-home, sinon déduit de la limite réelle lue dans l'API Sony.
+  const mode=PS4.mode||(hasLimit?(ch.limit_min===0?"blocked":"unlocked"):null);
+  let cur=need?"PSN à reconnecter":
+    mode==="blocked"?"Bloquée":
+    mode==="unlocked"?`Débloquée (${hasLimit?dur(ch.limit_min):unlock}/j)`:
+    mode==="extra"?"Temps ajouté":"État inconnu";
+  if(waiting)cur="Envoi en cours…";
+  const sel=consoleSelect("ps4",cur,waiting,PS4.extra_choices||[30,60,120],`Débloquer (${unlock}/jour)`,
+    PS4.extra_active?"Arrêter le temps ajouté (retour à "+(mode==="extra"?"Bloquée":unlock+"/jour")+")":null);
+  const info=[];
+  if(need)info.push("PSN à reconnecter");
+  else if(hasLimit)info.push(ch.limit_min===0?`bloqué (joué ${dur(ch.used_min||0)})`:`joué ${dur(ch.used_min||0)} / ${dur(ch.limit_min)}`);
+  else if(err)info.push("PSN injoignable");
+  else info.push("lecture…");
+  if(PS4.playable_until)info.push(`jouable jusqu'à ${new Date(PS4.playable_until*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}`);
+  return sel+`<span class="cinfo${err||need?" mismatch":""}" title="${esc(err||"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique")}">${info.join(" · ")}</span>`;
+}
+function deviceCard(x,opts){
+  const o=opts||{};const isEth=!x.link||!x.link.startsWith("Wifi");
+  const kindTxt=[x.device_type,x.manufacturer].filter(v=>v&&v!=="Générique").join(" · ")||(x.device_type||"Appareil");
+  const facts=[];
+  if(isEth){facts.push(x.active?`Port ${x.eth_port??"?"}${x.eth_speed?" · "+(x.eth_speed>=1000?x.eth_speed/1000+" Gb/s":x.eth_speed+" Mb/s"):""}`:"Déconnecté")}
+  else facts.push(`${signal(x.rssi)}${esc(x.link.replace("Wifi","Wi-Fi"))}${x.active?"":" · déconnecté"}`);
+  if(x.ip)facts.push(`<span class="mono">${esc(x.ip)}</span>`);
+  if(x.mac_filter)facts.push(x.mac_filter==="allowed"
+    ?`<span class="mf ok" title="Adresse MAC dans la liste du filtrage Wi-Fi de la box">${ICON.lock}filtrage MAC : autorisé</span>`
+    :`<span class="mf bad" title="Adresse MAC absente de la liste du filtrage Wi-Fi de la box : l'appareil ne peut pas rejoindre le Wi-Fi">${ICON.lock}filtrage MAC : non autorisé</span>`);
+  let usage="";
+  if(o.usage){
+    usage=x.total>0?`<div class="usage"><b>${win==="now"?mbps(x.total):bytes(x.total)}</b><small>↓ ${win==="now"?mbps(x.tx):bytes(x.tx)} · ↑ ${win==="now"?mbps(x.rx):bytes(x.rx)}</small></div>`:`<div class="usage"><b style="color:var(--muted)">—</b><small>aucun trafic</small></div>`;
+  }
+  return `<div class="card dev ${x.active?"":"off"}">
+    <div class="avatar ${isEth?"eth":""}">${deviceIcon(x)}${x.active&&(!o.usage||x.total>0)?`<span class="live" title="actif"></span>`:""}</div>
+    <div style="min-width:0">${who(x)}<div class="kind">${esc(kindTxt)}</div><div class="facts">${facts.map(f=>`<span>${f}</span>`).join("")}</div></div>
+    ${usage||"<div></div>"}
+    ${o.usage?`<div class="bar"><span style="width:${o.max?(x.total/o.max*100).toFixed(1):0}%"></span></div>`:""}
+    <div class="foot">${profileCtl(x)}${stateBadge(x)}${consoleCtl(x)}${boxState(x)}</div>
+  </div>`;
+}
+function stats(items){return `<div class="stats">${items.map(([v,l,c])=>`<div class="stat ${c||""}"><b>${v}</b><span>${l}</span></div>`).join("")}</div>`}
+
+/* ---------- vues ---------- */
+/* Tri : par nom, ou par débit (volume sur la période choisie, puis nom) ; connectés et déconnectés triés à part */
+const devName=x=>x.nickname||x.hostname||x.mac;
+const byName=(a,b)=>devName(a).localeCompare(devName(b),"fr",{sensitivity:"base",numeric:true});
+const byRate=(a,b)=>(b.total||0)-(a.total||0)||byName(a,b);
+function sorted(list,rate){return [...list].sort(rate?byRate:byName)}
+async function viewWifi(){
+  const [d,all]=await Promise.all([getJSON("/api/activity?window="+win),getJSON("/api/devices?link=wifi")]);
+  const use=Object.fromEntries(d.devices.map(x=>[x.mac,x]));
+  const rows=all.devices.map(x=>({...x,...(use[x.mac]||{}),total:use[x.mac]?.total||0,tx:use[x.mac]?.tx||0,rx:use[x.mac]?.rx||0,active:x.active}));
+  const rate=sortBy==="rate";
+  const on=sorted(rows.filter(x=>x.active),rate),off=sorted(rows.filter(x=>!x.active),rate);
+  const max=Math.max(1e-9,...rows.map(x=>x.total));
+  const total=d.devices.reduce((s,x)=>s+x.total,0);
+  const cut=on.filter(x=>x.desired==="blocked").length;
+  $("sub").textContent=`Wi-Fi · mis à jour à ${new Date(d.generated_at*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}`;
+  main.innerHTML=notice()+stats([[on.length,"connectés"],[cut,"coupés par planning","cut"],[win==="now"?mbps(total):bytes(total),win==="now"?"débit total":"sur "+W.find(w=>w[0]===win)[1]]])
+    +`<div class="list">${on.length?on.map(x=>deviceCard(x,{usage:true,max})).join(""):`<div class="card empty">Aucun appareil Wi-Fi connecté.</div>`}</div>`
+    +(off.length?`<details class="offline"><summary>${ICON.chev}Déconnectés (${off.length})</summary><div class="list">${off.map(x=>deviceCard(x,{usage:true,max})).join("")}</div></details>`:"");
+}
+async function viewEth(){
+  const d=await getJSON("/api/devices?link=ethernet");
+  const act=sorted(d.devices.filter(x=>x.active)),off=sorted(d.devices.filter(x=>!x.active));
+  const ports=[...new Set(act.map(x=>x.eth_port).filter(Boolean))];
+  $("sub").textContent=`Ethernet · ${act.length} connecté(s)`;
+  main.innerHTML=notice()+stats([[act.length,"connectés"],[act.filter(x=>x.desired==="blocked").length,"coupés par planning","cut"],[ports.length||"—","port(s) utilisé(s)"]])
+    +`<div class="notice info">${ICON.info}<div>La box ne mesure pas la consommation Ethernet par appareil${ports.length===1&&act.length>1?` : les ${act.length} appareils passent par le port ${ports[0]}, derrière un switch`:""}.</div></div>`
+    +`<div class="list">${act.map(x=>deviceCard(x)).join("")}</div>`
+    +(off.length?`<details class="offline"><summary>${ICON.chev}Déconnectés (${off.length})</summary><div class="list">${off.map(x=>deviceCard(x)).join("")}</div></details>`:"");
+}
+/* ---------- Temps : temps de connexion par appareil + temps de jeu / ajouts consoles ---------- */
+const durS=s=>dur(Math.round(s/60));                 // secondes -> « h min »
+function consoleTime(label,icon,played,added,ok,note){
+  const addTxt=added&&added.minutes>0
+    ? `<span class="mf bad" title="Temps ajouté manuellement sur la période">${ICON.plus}${dur(added.minutes)} ajouté${added.count>1?` · ${added.count}×`:""}</span>`
+    : `<span class="mf ok" title="Aucun temps ajouté sur la période">${ICON.lock}aucun ajout</span>`;
+  const facts=[];
+  if(ok)facts.push(`joué ${dur(played||0)} aujourd'hui`);else facts.push(esc(note||"non configurée"));
+  facts.push(addTxt);
+  return `<div class="card dev"><div class="avatar">${icon}</div>
+    <div style="min-width:0"><b>${label}</b><div class="kind">Console</div>
+    <div class="facts">${facts.map(f=>`<span>${f}</span>`).join("")}</div></div><div></div></div>`;
+}
+async function viewActivity(){
+  const u=await getJSON("/api/usage?window="+uwin);
+  const label=UW.find(w=>w[0]===uwin)[1];
+  const sel=`<div class="windows uwin" aria-label="Période">${UW.map(([k,l])=>`<button class="chip" data-uw="${k}" aria-pressed="${k===uwin}">${l}</button>`).join("")}</div>`;
+  $("sub").textContent=`Temps · ${label} · mis à jour à ${new Date(u.generated_at*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}`;
+  const ninOk=NIN.configured&&NIN.console, p4Ok=PS4.configured&&PS4.child;
+  let cons="";
+  if(NIN.configured)cons+=consoleTime("Nintendo Switch",ICON.game,ninOk?NIN.console.played_min:0,u.added.switch,ninOk,NIN.last_error?"injoignable":"lecture…");
+  if(PS4.configured)cons+=consoleTime("PlayStation 4",ICON.game,p4Ok?(PS4.child.used_min||0):0,u.added.ps4,p4Ok,PS4.needs_reconnect?"session PSN à reconnecter":PS4.last_error?"injoignable":"lecture…");
+  const addTot=u.added.switch.minutes+u.added.ps4.minutes+((u.added.tv||{}).minutes||0)+((u.added.phone||{}).minutes||0);
+  const trafTot=u.devices.reduce((s,x)=>s+(x.traffic_bytes||0),0);
+  const max=Math.max(1,...u.devices.map(x=>x.connected_s));
+  const rows=u.devices.map(x=>`<div class="card dev"><div class="avatar ${x.link&&!x.link.startsWith("Wifi")?"eth":""}">${deviceIcon(x)}</div>
+    <div style="min-width:0"><b>${esc(x.name||x.mac)}</b><div class="kind">${esc([x.device_type,x.profile_name].filter(Boolean).join(" · ")||"Appareil")}</div></div>
+    <div class="usage"><b>${durS(x.connected_s)}</b><small>${x.traffic_bytes!=null?"↕ "+bytes(x.traffic_bytes):"connecté"}</small></div>
+    <div class="bar"><span style="width:${(x.connected_s/max*100).toFixed(1)}%"></span></div></div>`).join("");
+  main.innerHTML=sel
+    +stats([[u.devices.length,"appareils suivis"],[trafTot?bytes(trafTot):"—",u.traffic_capped?"trafic Wi-Fi (~24 h)":"trafic Wi-Fi"],[addTot?dur(addTot):"—","ajouté (consoles, TV, téléphones)","cut"]])
+    +`<div class="notice info">${ICON.info}<div>Temps de <b>connexion au réseau</b> (présence) sur ${label}, hors appareils « Pas de restriction » ; il se cumule depuis la mise en service. Le <b>trafic</b> par appareil n'est connu qu'en <b>Wi-Fi</b>${u.traffic_capped?" et seulement sur les dernières ~24 h":""}.</div></div>`
+    +(cons?`<div class="list">${cons}</div>`:"")
+    +(rows?`<div class="list">${rows}</div>`:`<div class="card empty">Pas encore de temps de connexion mesuré sur cette période.</div>`);
+  document.querySelectorAll(".uwin button").forEach(b=>b.onclick=()=>{uwin=b.dataset.uw;try{localStorage.setItem("pchome-uwin",uwin)}catch(e){}load()});
+}
+/* ---------- Réglages : box, application, appareils protégés, Nintendo ---------- */
+const srcTag=s=>`<span class="tag">${s==="page"?"enregistré ici":"depuis le .env"}</span>`;
+function ago(ts){if(!ts)return"jamais";const s=Math.round(Date.now()/1000-ts);return s<90?`il y a ${s} s`:`il y a ${Math.round(s/60)} min`}
+function devRows(selected,name,order){
+  const sel=new Set(selected);
+  const list=[...ALLDEV].sort(order||((a,b)=>(sel.has(b.mac)-sel.has(a.mac))||(b.active-a.active)||byName(a,b)));
+  return `<div class="checks">${list.map(x=>`<label><input type="checkbox" name="${name}" value="${esc(x.mac)}" ${sel.has(x.mac)?"checked":""}><span>${esc(devName(x))}</span><small>${esc((x.link||"").replace("Wifi","Wi-Fi"))}${x.ip?" · "+esc(x.ip):""}<br><span class="mono">${esc(x.mac)}</span>${x.active?"":" · déconnecté"}</small></label>`).join("")}</div>`;
+}
+const checked=name=>[...main.querySelectorAll(`input[name="${name}"]:checked`)].map(i=>i.value);
+async function viewSettings(){
+  if(conf==="log")return viewJournal();
+  const [st,dv]=await Promise.all([getJSON("/api/settings"),getJSON("/api/devices")]);
+  SET=st;ALLDEV=dv.devices;
+  if(conf==="box")return viewBoxSettings();
+  if(conf==="ps4")return viewPs4Settings();
+  if(conf==="tv")return viewTvSettings();
+  if(conf==="phone")return viewPhoneSettings();
+  if(conf==="log")return viewJournal();
+  return viewNintendoSettings();
+}
+/* Journal : échanges de l'agent avec la box et Nintendo, réglages */
+const JSOURCES=[["all","Tout"],["box","Box"],["switch","Switch"],["ps4","PS4"],["tv","TV"],["phone","Téléphones"],["agent","Agent"]];
+async function viewJournal(){
+  const d=await getJSON("/api/journal?limit=300"+(JROUT?"&routine=1":""));
+  const items=d.journal.filter(j=>JSRC==="all"||j.source===JSRC);
+  $("sub").textContent=`Réglages · Journal · ${items.length} entrée(s)`;
+  const day=ts=>{const t=new Date(ts*1000),n=new Date();return t.toDateString()===n.toDateString()?"":t.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"})+" "};
+  const hms=ts=>new Date(ts*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  const SRC={box:"Box",switch:"Switch",ps4:"PS4",tv:"TV",phone:"Téléphones",agent:"Agent"};
+  main.innerHTML=`<div class="toolbar"><div class="windows">${JSOURCES.map(([k,l])=>`<button class="chip" data-act="j-src" data-k="${k}" aria-pressed="${k===JSRC}">${l}</button>`).join("")}</div>
+      <label class="switch" style="font-size:13px"><input type="checkbox" id="jrout" ${JROUT?"checked":""}> réécritures de routine (chaque minute)</label></div>
+    <div class="card journal">${items.length?items.map(j=>`<div class="jrow ${j.level}"><span class="jdot ${j.level}"></span><div><span class="jsrc">${SRC[j.source]||esc(j.source)}</span><span class="msg">${esc(j.message)}</span><br><small>${day(j.ts)}${hms(j.ts)}</small></div></div>`).join(""):`<div class="empty">Rien dans le journal pour l'instant.</div>`}</div>`;
+}
+function viewBoxSettings(){
+  const b=SET.box,e=SET.enforce,p=SET.protected;
+  $("sub").textContent="Réglages · Box";
+  const ok=b.last_ok_ts&&!b.last_error;
+  const MODES={off:["Arrêtée","Calcule l'état voulu, n'écrit rien sur la box."],dry:["Simulation","Note dans le journal ce qui serait fait, sans écrire."],on:["Active","Applique les plannings à la box (réécriture chaque minute)."]};
+  main.innerHTML=`<div class="card set">
+      <h3>Connexion à la box ${srcTag(b.password_source)}</h3>
+      <p>État : ${ok?`<b class="ok-txt">connectée</b>, dernier relevé ${ago(b.last_ok_ts)}`:`<b class="bad-txt">en échec</b>${b.last_error?" : "+esc(b.last_error):""}`}</p>
+      <div class="row">
+        <div class="field"><label for="s-ip">Adresse IP de la box</label><input type="text" id="s-ip" value="${esc(b.ip)}" placeholder="vide = par le nom mabbox.bytel.fr" inputmode="decimal"></div>
+        <div class="field"><label for="s-pw">Mot de passe d'administration</label><input type="password" id="s-pw" autocomplete="new-password" placeholder="${b.password_set?"défini : laisser vide pour le garder":"à renseigner"}"></div>
+      </div>
+      <div><button class="btn primary" data-act="s-box">Tester et enregistrer</button></div>
+      <p>La connexion est testée avant l'enregistrement ; rien n'est changé si la box refuse. Le mot de passe n'est jamais réaffiché.</p>
+    </div>
+    <div class="card set">
+      <h3>Application des plannings ${srcTag(e.source)}</h3>
+      <div class="modes">${e.modes.map(m=>`<button class="mode" data-act="s-enf" data-mode="${m}" aria-pressed="${m===e.mode}"><b>${MODES[m][0]}</b><small>${MODES[m][1]}</small></button>`).join("")}</div>
+      ${e.mode==="on"&&e.scheduler_ok===false?`<div class="notice bad">${ICON.alert}<div>Le planning de la box n'est plus « tout coupé » : aucune écriture tant qu'il n'est pas rétabli.</div></div>`:""}
+    </div>
+    <div class="card set">
+      <h3>Appareils protégés ${srcTag(p.source)}</h3>
+      <p>Jamais coupés, toujours sur « Pas de restriction » (portable, NAS…).</p>
+      ${devRows(p.macs,"prot")}
+      <div><button class="btn primary" data-act="s-prot">Enregistrer</button></div>
+    </div>`;
+}
+function viewNintendoSettings(){
+  const n=SET.nintendo;
+  $("sub").textContent="Réglages · Nintendo Switch";
+  if(!n.available){main.innerHTML=`<div class="notice warn">${ICON.info}<div>Le module Nintendo n'est pas installé dans cette version de l'agent.</div></div>`;return}
+  if(!n.connected){
+    main.innerHTML=`<div class="card set">
+      <h3>Compte Nintendo : non connecté</h3>
+      <p>Connexion au compte du parent, celui de l'application « Contrôle parental Nintendo Switch ». À faire une fois ; l'agent garde ensuite la session.</p>
+      ${NLOGIN?`<ol class="steps">
+        <li>Ouvrir <a href="${esc(NLOGIN)}" target="_blank" rel="noopener noreferrer">ce lien de connexion Nintendo</a> et se connecter.</li>
+        <li>Sur la page « Sélectionner ce compte », clic droit sur le bouton rouge, « Copier l'adresse du lien » (elle commence par <span class="mono">npf</span>).</li>
+        <li>Coller le lien ici, puis Valider.</li></ol>
+        <div class="row"><div class="field"><label for="s-npf">Lien copié</label><input type="url" id="s-npf" placeholder="npf…://auth#session_token_code=…"></div></div>
+        <div class="row"><button class="btn primary" data-act="s-nfinish">Valider</button><button class="btn" data-act="s-nlogin">Nouveau lien</button></div>`
+      :`<div><button class="btn primary" data-act="s-nlogin">Se connecter</button></div>`}
+    </div>`;return;
+  }
+  const c=n.status&&n.status.console, err=n.status&&n.status.last_error;
+  const nint=x=>/nintendo/i.test(x.manufacturer||"")||/switch/i.test(x.nickname||"");
+  main.innerHTML=`<div class="card set">
+      <h3>Compte Nintendo : connecté ${srcTag(n.source)}</h3>
+      <p>${c?`Console <b>${esc(c.name)}</b> : joué ${dur(c.played_min)} aujourd'hui, ${c.blocked?"bloquée":c.limit_min==null?"sans limite":dur(c.limit_min)+" par jour"}.`:err?`<b class="bad-txt">Erreur</b> : ${esc(err)}`:"Lecture des données Nintendo…"}</p>
+      ${n.consoles.length>1?`<div class="row"><div class="field"><label for="s-ndev">Console contrôlée</label><select id="s-ndev">${n.consoles.map(k=>`<option value="${esc(k.id)}" ${k.id===n.device_id?"selected":""}>${esc(k.name)}</option>`).join("")}</select></div></div>`:""}
+      <p>Fiche(s) de la console dans les vues Wi-Fi / Ethernet, où s'affiche le choix du temps de jeu (Wi-Fi et dock) :</p>
+      ${devRows(n.macs,"nmac",(a,b)=>(nint(b)-nint(a))||(b.active-a.active)||byName(a,b))}
+      <div class="row"><button class="btn primary" data-act="s-nsave">Enregistrer</button><button class="btn danger" data-act="s-nout">Déconnecter le compte</button></div>
+      <p>La box doit laisser la console sur « Pas de restriction » : sans Internet, elle ne reçoit pas les réglages Nintendo.</p>
+    </div>`;
+}
+function viewPs4Settings(){
+  const p=SET.ps4;
+  $("sub").textContent="Réglages · PlayStation (compte PSN)";
+  if(!p||!p.available){main.innerHTML=`<div class="notice warn">${ICON.info}<div>Le module PS4 n'est pas installé dans cette version de l'agent.</div></div>`;return}
+  const st=p.status,ch=st&&st.child,err=st&&st.last_error,need=st&&st.needs_reconnect;
+  const unlock=dur(p.unlock_min||240),member=p.member;
+  const isps=x=>/sony|playstation/i.test(x.manufacturer||"")||/ps4|playstation/i.test(x.nickname||"");
+  let connCard;
+  if(!p.connected){
+    connCard=`<div class="card set">
+      <h3>Connexion à PSN (compte gestionnaire de famille)</h3>
+      <p>À faire une fois ; l'agent garde ensuite la session (jeton rafraîchi tout seul).</p>
+      <ol>
+        <li>Se connecter sur <a href="https://www.playstation.com" target="_blank" rel="noopener noreferrer">playstation.com</a> avec le compte <b>gestionnaire de famille</b>.</li>
+        <li>Dans le même navigateur, ouvrir <a href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noopener noreferrer">ce lien</a> et copier la valeur <span class="mono">npsso</span> (64 caractères).</li>
+      </ol>
+      <div class="row"><div class="field"><label for="s-p4npsso">npsso</label><input type="password" id="s-p4npsso" autocomplete="new-password" placeholder="64 caractères"></div></div>
+      <div><button class="btn primary" data-act="s-p4connect">Connecter PSN</button></div>
+    </div>`;
+  }else{
+    const kids=(PS4CH&&PS4CH.length)?PS4CH:(member?[member]:[]);
+    const picker=kids.length>1?`<div class="row"><div class="field"><label for="s-p4child">Compte enfant contrôlé</label><select id="s-p4child">${kids.map(k=>`<option value="${esc(k.member_id)}" ${member&&k.member_id===member.member_id?"selected":""}>${esc(k.name)}${k.online_id?" ("+esc(k.online_id)+")":""}</option>`).join("")}</select></div><button class="btn" data-act="s-p4select">Choisir</button></div>`:"";
+    const state=need?`<b class="bad-txt">session PSN à reconnecter</b>`:(ch&&ch.limit_min!=null?`joué ${dur(ch.used_min||0)} / ${ch.limit_min===0?"bloqué":dur(ch.limit_min)} aujourd'hui`:err?`<b class="bad-txt">Erreur</b> : ${esc(err)}`:"lecture…");
+    connCard=`<div class="card set">
+      <h3>PSN connecté</h3>
+      <p>Compte contrôlé : <b>${member?esc(member.name):"— à choisir —"}</b>${member&&member.online_id?` (${esc(member.online_id)})`:""} — ${state}.</p>
+      ${picker}
+      ${need?`<div class="row"><div class="field"><label for="s-p4npsso">Nouveau npsso</label><input type="password" id="s-p4npsso" autocomplete="new-password" placeholder="reconnexion"></div></div><div><button class="btn primary" data-act="s-p4connect">Reconnecter PSN</button></div>`:""}
+      <div><button class="btn danger" data-act="s-p4out">Déconnecter PSN</button></div>
+    </div>`;
+  }
+  const macCard=`<div class="card set">
+      <h3>Fiche(s) réseau de la PS4</h3>
+      <p>Fiche(s) où s'affiche le contrôle (bloquer / débloquer / + temps) dans les vues Wi-Fi / Ethernet :</p>
+      ${devRows(p.macs,"p4mac",(a,b)=>(isps(b)-isps(a))||(b.active-a.active)||byName(a,b))}
+      <div class="row"><button class="btn primary" data-act="s-p4save">Enregistrer</button></div>
+      <p><b>Bloquer</b> = temps de jeu 0 + déconnexion forcée (Sony) ; <b>Débloquer</b> = ${unlock}/jour ; <b>+N</b> = minutes ajoutées pour aujourd'hui. L'enfant doit jouer <b>connecté à PSN, en ligne</b> : hors-ligne ou sur un profil local, aucun contrôle distant ne s'applique. L'agent ré-applique la limite (un changement fait dans l'appli Sony est écrasé).</p>
+    </div>`;
+  main.innerHTML=connCard+macCard;
+}
+function viewTvSettings(){
+  const t=SET.tv||{};
+  $("sub").textContent="Réglages · TV";
+  const istv=x=>/nvidia|shield|tv|t[ée]l[ée]/i.test([x.manufacturer,x.nickname,x.hostname,x.device_type].join(" "));
+  const pick=t.profile_id??(PROFILES.find(p=>/^tv$/i.test(p.name.trim()))||{}).id;
+  const opts=PROFILES.filter(p=>p.system!==1).map(p=>`<option value="${p.id}" ${p.id===pick?"selected":""}>${esc(p.name)}</option>`).join("");
+  main.innerHTML=`<div class="card set">
+      <h3>Fiche(s) réseau de la TV</h3>
+      <p>Appareil(s) traité(s) comme la TV (ex. NVIDIA Shield) : leur fiche affiche le menu « + temps » dans les vues Wi-Fi / Ethernet.</p>
+      ${devRows(t.macs||[],"tvmac",(a,b)=>(istv(b)-istv(a))||(b.active-a.active)||byName(a,b))}
+      <div class="row"><div class="field"><label for="s-tvprof">Planning de la TV</label><select id="s-tvprof">${opts}</select></div></div>
+      <div class="row"><button class="btn primary" data-act="s-tvsave">Enregistrer</button></div>
+      <p>Le planning choisi est appliqué aux fiches cochées. <b>+N</b> (30 min à 3 h) ouvre Internet sur la TV pendant N minutes, quel que soit le planning, en s'ajoutant au temps déjà en cours ; à la fin, la TV revient <b>toute seule</b> à son planning.</p>
+    </div>`;
+}
+function viewPhoneSettings(){
+  const t=SET.phones||{};
+  $("sub").textContent="Réglages · Téléphones";
+  const isphone=x=>/t[ée]l[ée]phone|smartphone|phone|mobile|android|galaxy|xiaomi|redmi|pixel/i.test([x.manufacturer,x.nickname,x.hostname,x.device_type].join(" "));
+  const taken=new Set([...((SET.tv||{}).macs||[]),...((SET.nintendo||{}).macs||[]),...((SET.ps4||{}).macs||[]),...(((SET.protected||{}).macs)||[])]);
+  const sel=new Set(t.macs||[]);
+  const keep=ALLDEV;ALLDEV=ALLDEV.filter(x=>!taken.has(x.mac));
+  const rows=devRows(t.macs||[],"phmac",(a,b)=>(sel.has(b.mac)-sel.has(a.mac))||(isphone(b)-isphone(a))||(b.active-a.active)||byName(a,b));
+  ALLDEV=keep;
+  main.innerHTML=`<div class="card set">
+      <h3>Téléphones des enfants</h3>
+      <p>Fiche(s) réseau traitée(s) comme téléphone d'enfant : leur fiche affiche le menu « + temps » dans les vues Wi-Fi / Ethernet. Les appareils protégés, la TV et les consoles ne sont pas proposés.</p>
+      ${rows}
+      <div class="row"><button class="btn primary" data-act="s-phsave">Enregistrer</button></div>
+      <p>Chaque téléphone garde <b>son planning</b> (onglet Plannings ou menu de sa fiche). <b>+N</b> (30 min, 1 h, 2 h) ouvre Internet sur <b>ce téléphone seulement</b> pendant N minutes, quel que soit son planning, en s'ajoutant au temps déjà en cours ; à la fin, il revient <b>tout seul</b> à son planning. <b>Revenir au planning</b> arrête le temps ajouté tout de suite.</p>
+    </div>`;
+}
+async function settingsAction(act,b){
+  const go=async(method,url,body,msg)=>{b.disabled=true;try{const r=await send(method,url,body);if(r.settings)SET=r.settings;toast(msg);return r}catch(err){toast("Refusé : "+err.message);return null}finally{b.disabled=false}};
+  if(act==="s-box"){toast("Test de la connexion à la box…");if(await go("PUT","/api/settings/box",{ip:$("s-ip").value,password:$("s-pw").value||null},"Box : connexion réussie, réglages enregistrés"))load();return}
+  if(act==="s-enf"){if(await go("PUT","/api/settings/enforce",{mode:b.dataset.mode},"Application des plannings : "+b.querySelector("b").textContent))load();return}
+  if(act==="s-prot"){if(await go("PUT","/api/settings/protected",{macs:checked("prot")},"Appareils protégés enregistrés"))load();return}
+  if(act==="s-nlogin"){const r=await go("POST","/api/settings/nintendo/login",{},"Lien de connexion prêt");if(r){NLOGIN=r.result.login_url;viewNintendoSettings()}return}
+  if(act==="s-nfinish"){toast("Connexion à Nintendo…");const r=await go("POST","/api/settings/nintendo/login/finish",{url:$("s-npf").value},"Compte Nintendo connecté");if(r){NLOGIN=null;load()}return}
+  if(act==="s-nsave"){const d=$("s-ndev");if(await go("PUT","/api/settings/nintendo",{macs:checked("nmac"),device_id:d?d.value:SET.nintendo.device_id},"Console enregistrée"))load();return}
+  if(act==="s-nout"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent="Confirmer la déconnexion";return}
+    if(await go("DELETE","/api/settings/nintendo",null,"Compte Nintendo déconnecté"))load();return}
+  if(act==="s-p4connect"){toast("Connexion à PSN…");const r=await go("PUT","/api/settings/ps4/connect",{npsso:$("s-p4npsso").value},"PSN connecté");if(r){PS4CH=(r.result&&r.result.children)||null;if(r.result&&r.result.member)load();else viewPs4Settings()}return}
+  if(act==="s-p4select"){const r=await go("PUT","/api/settings/ps4/select",{member_id:$("s-p4child").value},"Compte PS4 choisi");if(r){PS4CH=(r.result&&r.result.children)||PS4CH;load()}return}
+  if(act==="s-tvsave"){const v=$("s-tvprof").value;if(await go("PUT","/api/settings/tv",{macs:checked("tvmac"),profile_id:v?Number(v):null},"TV enregistrée"))load();return}
+  if(act==="s-phsave"){if(await go("PUT","/api/settings/phones",{macs:checked("phmac")},"Téléphones enregistrés"))load();return}
+  if(act==="s-p4save"){if(await go("PUT","/api/settings/ps4",{macs:checked("p4mac")},"Fiches PS4 enregistrées"))load();return}
+  if(act==="s-p4out"){if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent="Confirmer la déconnexion";return}
+    if(await go("DELETE","/api/settings/ps4",null,"PSN déconnecté")){PS4CH=null;load()}return}
+}
+function weekBars(p){
+  return `<div class="week">${DAYS.map((d,i)=>{
+    const segs=p.always_free?[{s:0,e:1440}]:p.windows.filter(w=>w.day===i).map(w=>({s:hm(w.start),e:hm(w.end)}));
+    const t=segs.map(x=>`${DAYS_L[i]} ${String(Math.floor(x.s/60)).padStart(2,"0")}:${String(x.s%60).padStart(2,"0")}-${String(Math.floor(x.e/60)).padStart(2,"0")}:${String(x.e%60).padStart(2,"0")}`).join(", ");
+    return `<div class="wk"><span>${d}</span><div class="track" title="${esc(t||DAYS_L[i]+" : coupé")}">${segs.map(x=>`<span style="left:${x.s/14.4}%;width:${(x.e-x.s)/14.4}%"></span>`).join("")}</div></div>`}).join("")}
+    <div class="axis"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>24 h</span></div></div>`;
+}
+function viewProfiles(){
+  $("sub").textContent=`Plannings · ${PROFILES.length}`;
+  if(editor){main.innerHTML=editorHtml();return}
+  main.innerHTML=notice()+`<div class="toolbar"><h2>Plannings</h2><div class="legend"><span><i style="background:var(--ok)"></i>Internet autorisé</span><span><i style="background:var(--bad-soft)"></i>coupé</span></div><button class="btn primary" data-act="new">${ICON.plus}Nouveau planning</button></div>`
+  +PROFILES.map(p=>`<div class="card pcard">
+      <div class="phead"><h3>${p.system?ICON.lock.replace('<svg','<svg width="15" height="15"'):""}${esc(p.name)}${p.system?`<span class="tag">fixe</span>`:""}</h3>
+      <div class="pmeta"><b>${p.always_free?"Sans limite":dur(p.minutes_per_week)+" / semaine"}</b><br>${p.devices} appareil${p.devices>1?"s":""}</div></div>
+      ${weekBars(p)}
+      ${p.system?`<div class="fixed-note">${p.system===2?"Planning par défaut : tout appareil sans autre choix, nouveaux appareils compris, n'a pas Internet.":"Aucune coupure. Les appareils protégés sont toujours sur ce planning."}</div>`:`<div class="actions-row"><button class="btn" data-act="edit" data-id="${p.id}">${ICON.edit}Modifier</button><button class="btn danger" data-act="del" data-id="${p.id}">Supprimer</button></div>`}
+    </div>`).join("");
+}
+function editorHtml(){
+  const e=editor;
+  return `<div class="card editor">
+    <div class="toolbar"><h2>${e.id?"Modifier le planning":"Nouveau planning"}</h2></div>
+    <div class="field"><label for="pname">Nom</label><input type="text" id="pname" maxlength="30" value="${esc(e.name)}" placeholder="Ex. Enfant semaine"></div>
+    <label class="switch"><input type="checkbox" id="pfree" ${e.always_free?"checked":""}> Internet toujours autorisé (aucune coupure)</label>
+    ${e.always_free?"":`<div class="field"><label>Plages où Internet est autorisé (coupé en dehors)</label><div class="days">${DAYS_L.map((d,i)=>{
+      const rs=e.windows.map((w,k)=>({w,k})).filter(o=>o.w.day===i);
+      return `<div class="day"><span>${d}</span><div class="ranges">${rs.map(({w,k})=>`<span class="range">${timePick(k,"start",w.start,d+" début")} → ${timePick(k,"end",w.end,d+" fin")}<button class="x" data-act="rm" data-k="${k}" aria-label="Retirer la plage">${ICON.x}</button></span>`).join("")||`<span class="closed-day">coupé toute la journée</span>`}<button class="add" data-act="add" data-day="${i}">+ plage</button>${i<6&&rs.length?`<button class="add" data-act="copy" data-day="${i}" title="Copier sur le jour suivant">copier sur ${DAYS_L[i+1].toLowerCase()}</button>`:""}</div></div>`}).join("")}</div></div>`}
+    <div class="actions-row"><button class="btn primary" data-act="save">Enregistrer</button><button class="btn" data-act="cancel">Annuler</button></div>
+  </div>`;
+}
+/* Sélecteur 24 h indépendant de la langue du navigateur : heure 00-23 (00-24 pour une fin), minutes par 5. */
+function timePick(k,f,val,label){
+  const [h,m]=val.split(":").map(Number), maxH=f==="end"?24:23;
+  let hs="";for(let i=0;i<=maxH;i++)hs+=`<option value="${i}" ${i===h?"selected":""}>${String(i).padStart(2,"0")}</option>`;
+  let ms="";for(let i=0;i<60;i+=5)ms+=`<option value="${i}" ${i===m?"selected":""}>${String(i).padStart(2,"0")}</option>`;
+  if(m%5)ms+=`<option value="${m}" selected>${String(m).padStart(2,"0")}</option>`;
+  return `<span class="t"><select id="h-${f}-${k}" data-k="${k}" data-f="${f}" data-p="h" aria-label="${esc(label)} heure">${hs}</select>:<select id="m-${f}-${k}" data-k="${k}" data-f="${f}" data-p="m" aria-label="${esc(label)} minutes" ${h===24?"disabled":""}>${ms}</select></span>`;
+}
+function syncEditor(){
+  if(!editor)return;
+  const n=$("pname");if(n)editor.name=n.value;
+  main.querySelectorAll(".range select").forEach(sel=>{
+    const w=editor.windows[+sel.dataset.k], f=sel.dataset.f;
+    let [h,m]=w[f].split(":").map(Number);
+    if(sel.dataset.p==="h")h=+sel.value;else m=+sel.value;
+    if(h===24)m=0;
+    w[f]=String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");
+  });
+}
+
+/* ---------- interactions ---------- */
+function startEdit(btn){
+  const box=btn.closest(".who"),mac=box.dataset.mac,cur=box.dataset.nick||"";
+  editing=true;
+  box.innerHTML=`<input id="nick-${mac.replace(/:/g,"")}" maxlength="40" aria-label="Nom d'usage" placeholder="${esc(box.dataset.host)}">`;
+  const inp=box.querySelector("input");inp.value=cur;inp.focus();inp.select();
+  let done=false;
+  const finish=async save=>{
+    if(done)return;done=true;
+    if(save&&inp.value.trim()!==cur){try{await send("PUT","/api/devices/"+mac+"/nickname",{nickname:inp.value});toast("Nom enregistré")}catch(e){toast("Renommage refusé : "+e.message)}}
+    editing=false;load();
+  };
+  inp.addEventListener("keydown",e=>{if(e.key==="Enter")finish(true);if(e.key==="Escape")finish(false)});
+  inp.addEventListener("blur",()=>finish(true));
+}
+main.addEventListener("focusin",e=>{if(e.target.classList.contains("pselect"))editing=true});
+main.addEventListener("focusout",e=>{if(e.target.classList.contains("pselect"))editing=false});
+main.addEventListener("change",async e=>{
+  if(e.target.id==="jrout"){JROUT=e.target.checked;return viewJournal()}
+  if(e.target.id==="pfree"&&editor){syncEditor();editor.always_free=e.target.checked;return viewProfiles()}
+  if(editor&&e.target.closest(".range")){syncEditor();return viewProfiles()}
+  const cs=e.target.closest(".cselect");
+  if(cs){
+    const v=cs.value;if(!v)return;
+    const label=cs.options[cs.selectedIndex].text;
+    if(cs.dataset.kind==="tv"){
+      cs.disabled=true;
+      try{TV=await send("PUT",v==="plan"?"/api/tv/cancel":"/api/tv/extra",v==="plan"?{}:{minutes:Number(v.slice(1))});toast("TV : « "+label+" »"+(TV.until?" — Internet ouvert jusqu'à "+tvTime(TV.until):" — retour au planning"))}
+      catch(err){toast("TV : refusé — "+err.message)}
+      editing=false;load();return;
+    }
+    if(cs.dataset.kind==="phone"){
+      const pm=cs.dataset.mac;cs.disabled=true;
+      try{PH=await send("PUT","/api/phones/"+pm+(v==="plan"?"/cancel":"/extra"),v==="plan"?{}:{minutes:Number(v.slice(1))});const u=(PH.until||{})[pm];toast("Téléphone : « "+label+" »"+(u?" — Internet ouvert jusqu'à "+tvTime(u):" — retour au planning"))}
+      catch(err){toast("Téléphone : refusé — "+err.message)}
+      editing=false;load();return;
+    }
+    const ps=cs.dataset.kind==="ps4",base=ps?"/api/ps4":"/api/nintendo";
+    const [url,body]=v==="plan"?[base+"/end-extra",{}]:v==="block"?[base+"/limit",{minutes:0}]:v==="free"?[base+"/limit",{minutes:null}]:[base+"/extra",{minutes:Number(v.slice(1))}];
+    cs.disabled=true;toast(ps?"Envoi à la PS4…":"Envoi à Nintendo…");
+    try{const r=await send("PUT",url,body);if(ps)PS4={...PS4,...r};else NIN={...NIN,...r};toast(ps?("Console : « "+label+" » envoyé à la PS4"):("Console : « "+label+" » accepté par Nintendo, en attente de la console"))}
+    catch(err){toast("Console : refusé — "+err.message)}
+    editing=false;load();return;
+  }
+  const s=e.target.closest(".pselect");if(!s)return;
+  try{await send("PUT","/api/devices/"+s.dataset.mac+"/profile",{profile_id:Number(s.value)});toast("Planning « "+s.options[s.selectedIndex].text.replace(" (par défaut)","")+" » appliqué")}
+  catch(err){toast("Planning non enregistré : "+err.message)}
+  editing=false;s.blur();load();
+});
+main.addEventListener("click",async e=>{
+  const ed=e.target.closest(".edit");if(ed)return startEdit(ed);
+  const b=e.target.closest("[data-act]");if(!b)return;
+  const act=b.dataset.act;
+  if(act.startsWith("s-"))return settingsAction(act,b);
+  if(act==="j-src"){JSRC=b.dataset.k;return viewJournal()}
+  if(act==="new"){editor={id:0,name:"",always_free:false,windows:[]};editing=true;return viewProfiles()}
+  if(act==="edit"){editor=JSON.parse(JSON.stringify(PROFILES.find(x=>x.id===+b.dataset.id)));editing=true;return viewProfiles()}
+  if(act==="cancel"){editor=null;editing=false;return load()}
+  if(act==="add"){syncEditor();const day=+b.dataset.day;const last=editor.windows.filter(w=>w.day===day).pop();editor.windows.push(last?{day,start:last.end==="24:00"?"23:00":last.end,end:"24:00"}:{day,start:"15:00",end:"16:00"});return viewProfiles()}
+  if(act==="copy"){syncEditor();const day=+b.dataset.day;editor.windows=editor.windows.filter(w=>w.day!==day+1).concat(editor.windows.filter(w=>w.day===day).map(w=>({...w,day:day+1})));return viewProfiles()}
+  if(act==="rm"){syncEditor();editor.windows.splice(+b.dataset.k,1);return viewProfiles()}
+  if(act==="save"){
+    syncEditor();
+    const body={name:editor.name,always_free:editor.always_free,windows:editor.always_free?[]:editor.windows.map(w=>({day:w.day,start:w.start,end:w.end}))};
+    try{await send(editor.id?"PUT":"POST",editor.id?"/api/profiles/"+editor.id:"/api/profiles",body);toast("Planning enregistré");editor=null;editing=false;load()}
+    catch(err){toast("Planning refusé : "+err.message)}
+    return;
+  }
+  if(act==="del"){
+    const p=PROFILES.find(x=>x.id===+b.dataset.id);
+    if(!b.classList.contains("confirm")){b.classList.add("confirm");b.textContent=p.devices?`Confirmer : ${p.devices} appareil(s) passeront sans Internet`:"Confirmer la suppression";editing=true;setTimeout(()=>{editing=false},8000);return}
+    try{await send("DELETE","/api/profiles/"+p.id);toast("Planning supprimé")}catch(err){toast("Suppression refusée : "+err.message)}
+    editing=false;load();
+  }
+});
+
+/* ---------- boucle ---------- */
+/* Connexion : identifiant + mot de passe du jour ; session jusqu'à minuit */
+let LOCKED=false;
+function showLogin(){LOCKED=true;document.body.classList.add("locked");$("login").hidden=false;$("logout").hidden=true;$("sub").textContent="Connexion requise";setTimeout(()=>$("l-user").focus(),0)}
+function hideLogin(){LOCKED=false;document.body.classList.remove("locked");$("login").hidden=true}
+$("loginform").addEventListener("submit",async e=>{
+  e.preventDefault();$("l-err").hidden=true;
+  try{await send("POST","/api/login",{user:$("l-user").value,password:$("l-pw").value});$("l-pw").value="";hideLogin();$("logout").hidden=false;load()}
+  catch(err){$("l-err").textContent=err.message;$("l-err").hidden=false}
+});
+$("logout").addEventListener("click",async()=>{try{await send("POST","/api/logout",{})}catch(e){}showLogin()});
+getJSON("/api/session").then(s=>{if(s.auth_required&&s.logged_in&&s.user)$("logout").hidden=false}).catch(()=>{});
+async function load(auto){
+  if(LOCKED)return;
+  if(editing)return;
+  if(auto&&kind==="prof"&&!["prof","log"].includes(conf))return;   // formulaires de réglages : pas de rafraîchissement automatique
+  document.querySelectorAll("#kind button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===kind));
+  document.querySelectorAll("#seg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===win));
+  $("seg").hidden=kind!=="wifi";
+  $("sort").hidden=kind==="prof"||kind==="act";
+  $("confseg").hidden=kind!=="prof";
+  document.querySelectorAll("#confseg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===conf));
+  document.querySelectorAll("#sort button").forEach(b=>{
+    const off=b.dataset.k==="rate"&&kind==="eth";b.disabled=off;
+    b.title=off?"La box ne mesure pas le débit par appareil Ethernet : tri par nom":"";
+    b.setAttribute("aria-pressed",b.dataset.k===(kind==="eth"?"name":sortBy));
+  });
+  try{
+    const [pr,ac,ni,p4,tv,ph]=await Promise.all([getJSON("/api/profiles"),getJSON("/api/actions?limit=30"),getJSON("/api/nintendo").catch(()=>({configured:false})),getJSON("/api/ps4").catch(()=>({configured:false})),getJSON("/api/tv").catch(()=>({configured:false})),getJSON("/api/phones").catch(()=>({configured:false,until:{}}))]);
+    PROFILES=pr.profiles;ACTIONS=ac.actions;ENF=ac.enforcement;NIN=ni;PS4=p4;TV=tv;PH=ph;statusChip();
+    if(kind==="wifi")await viewWifi();else if(kind==="eth")await viewEth();
+    else if(kind==="act")await viewActivity();
+    else if(conf==="prof")viewProfiles();else await viewSettings();
+    const od=main.querySelector("details.offline");if(od){if(od.open!==offlineOpen)od.open=offlineOpen;od.ontoggle=()=>{offlineOpen=od.open;try{localStorage.setItem("pchome-offline",od.open?"1":"0")}catch(e){}};}
+  }catch(e){if(e instanceof NeedLogin)return showLogin();$("status").className="status bad";$("status").lastElementChild.textContent="Agent injoignable";toast("Agent injoignable ou refus : "+e.message)}
+}
+load();setInterval(()=>load(true),10000);
+</script>
+</body>
+</html>
