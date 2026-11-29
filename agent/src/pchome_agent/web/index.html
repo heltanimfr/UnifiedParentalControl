@@ -274,7 +274,7 @@ const TR_EXACT=new Map(Object.entries({
 "connectés":"connected","coupés par planning":"cut by schedule","appareils suivis":"devices followed",
 "trafic Wi-Fi":"Wi-Fi traffic","trafic Wi-Fi (~24 h)":"Wi-Fi traffic (~24 h)","ajouté (consoles, TV, téléphones)":"added (consoles, TV, phones)",
 "port(s) utilisé(s)":"port(s) in use","débit total":"total throughput","connecté":"connected","actif":"active",
-"Internet autorisé":"Internet allowed","Jeu bloqué · Internet ouvert":"Play blocked · Internet open","Téléphone verrouillé · Internet ouvert":"Phone locked · Internet open","Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage":"Internet always open: the console must stay online to receive the block","Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage":"Internet kept open a few minutes, until the phone receives the lock","Internet coupé":"Internet cut","coupé":"cut","aucun trafic":"no traffic",
+"Internet autorisé":"Internet allowed","Jeu bloqué":"Play blocked","Téléphone verrouillé":"Phone locked","box : jamais coupée":"box: never cut","La box ne coupe jamais la console : elle doit rester en ligne pour recevoir le blocage":"The box never cuts the console: it must stay online to receive the block","Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage":"Internet always open: the console must stay online to receive the block","Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage":"Internet kept open a few minutes, until the phone receives the lock","Internet coupé":"Internet cut","coupé":"cut","aucun trafic":"no traffic",
 "Pas de restriction":"No restriction","Pas d'internet":"No Internet",
 "Plannings appliqués":"Schedules applied","Application arrêtée":"Enforcement stopped","Application suspendue":"Enforcement suspended",
 "Nouveau planning":"New schedule","Modifier":"Edit","Supprimer":"Delete","Enregistrer":"Save","Annuler":"Cancel","fixe":"fixed",
@@ -681,11 +681,11 @@ function who(x){
   return `<div class="who" data-mac="${esc(x.mac)}" data-nick="${esc(x.nickname||"")}" data-host="${esc(x.hostname)}"><span class="name" data-notr>${esc(name)}</span><button class="icon-btn edit" title="Renommer" aria-label="Renommer ${esc(name)}">${ICON.edit}</button>${x.nickname&&x.hostname?`<span class="orig">${esc(x.hostname)}</span>`:""}</div>`;
 }
 function stateBadge(x){
-  /* 0.23.4 : équipement bloqué dont le Wi-Fi reste ouvert (PS4 toujours, téléphone le temps du verrouillage) : la pastille montre le blocage, pas « Internet autorisé » */
+  /* 0.23.5 : équipement bloqué dont l'accès reste ouvert (PS4 toujours, téléphone le temps du verrouillage) : la pastille montre le seul blocage */
   const q=eqOf(x);
   if(q&&q.platform!=="none"&&!q.allowed&&x.desired==="free"){
     const ph=q.platform==="familylink",why=q.wifi_always_open?"Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage":"Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage";
-    return `<span class="state blocked" title="${esc(why)}">${ph?"Téléphone verrouillé":"Jeu bloqué"} · Internet ouvert</span>`;
+    return `<span class="state blocked" title="${esc(why)}">${ph?"Téléphone verrouillé":"Jeu bloqué"}</span>`;
   }
   const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
   const eq=x.desired_by==="equipment", added=eq&&/temps additionnel/.test(x.desired_reason||"");
@@ -693,6 +693,8 @@ function stateBadge(x){
   return `<span class="state ${x.desired}"${by}>${x.desired==="free"?"Internet autorisé":"Internet coupé"}${added?" (temps additionnel)":""}${until}</span>`;
 }
 function boxState(x){
+  const q=eqOf(x);
+  if(q&&q.wifi_always_open)return `<span class="boxstate" title="La box ne coupe jamais la console : elle doit rester en ligne pour recevoir le blocage">box : jamais coupée</span>`;
   const cut=!!x.parental_enable, want=x.desired==="blocked";
   if(cut===want)return `<span class="boxstate">box : ${cut?"coupé":"autorisé"}</span>`;
   return `<span class="boxstate mismatch" title="La box n'est pas encore dans l'état voulu">box : ${cut?"coupé":"autorisé"} · à appliquer</span>`;
@@ -733,7 +735,7 @@ function eqInfo(e){
     info.push(e.timer_until?`temps additionnel, puis planning ${e.profile_name}`:`suit le planning ${e.profile_name}`);
   }
   else if(v){
-    info.push(e.allowed?"jeu autorisé":"jeu bloqué");
+    if(e.allowed||!e.wifi_always_open)info.push(e.allowed?"jeu autorisé":"jeu bloqué");
     if(!v.configured){info.push(v.error||"à configurer");err=v.error}
     else if(v.error){info.push(`${e.platform_label} : ${v.error}`);err=v.error}
     else if(v.waiting)info.push("envoi en cours…");
@@ -741,7 +743,7 @@ function eqInfo(e){
     else info.push(`joué ${dur(v.played_min)}`+(v.limit_min==null?"":v.limit_min===0?" · limite 0":` / ${dur(v.limit_min)}`));
     if(v.playable_until&&e.allowed)info.push(`jouable jusqu'à ${tvTime(v.playable_until)}`);
   }
-  if(e.wifi_always_open)info.push("Internet toujours ouvert");
+  
   if(!info.length)info.push(e.timer_until?`temps additionnel, puis planning ${e.profile_name}`:`suit le planning ${e.profile_name}`);
   const title=err||(e.platform==="familylink"?"Family Link : pc-home verrouille le téléphone hors planning, le déverrouille dans le planning et donne un bonus Family Link pendant le temps additionnel ; le Wi-Fi suit la même règle":e.platform==="ps4"?"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":
     e.platform==="nintendo"?"Contrôle parental Nintendo : sans limite quand l'équipement est autorisé, limite 0 sinon":"Temps additionnel : autorisé quel que soit le planning, puis retour automatique au planning");

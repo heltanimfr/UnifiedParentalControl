@@ -1,6 +1,6 @@
 [project]
 name = "pchome-agent"
-version = "0.23.4"
+version = "0.23.5"
 description = "Agent maison : lit la box en continu et sert la vue Activité (lecture seule)"
 requires-python = ">=3.11"
 dependencies = []
