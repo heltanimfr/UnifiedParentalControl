@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
+from . import __version__
 from .auth import COOKIE as AUTH_COOKIE, TooManyAttempts as AuthBlocked
 from .activity import KBPS_TO_BYTES_PER_S, WINDOWS_MIN, activity, plausible
 from .profiles import Profile, Window, fmt_min, is_allowed, next_change, parse_hhmm
@@ -343,6 +344,7 @@ def make_handler(store: Store, collector, token: str | None, poll_hosts_s: float
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Pchome-Version", __version__)   # the page reloads itself after an upgrade (0.23.3)
             self.end_headers()
             self.wfile.write(body)
 

@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.23.2.
+Status: personal project, in daily use at home. Version 0.23.4.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -19,6 +19,8 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 - **Nintendo Switch** platform: allowed = no daily limit, blocked = limit 0 with suspension, through the Nintendo parental-control service (unofficial API, via [`pynintendoparental`](https://pypi.org/project/pynintendoparental/)).
 - **PlayStation 4** platform: allowed = daily limit `PS4_UNLOCK_MIN` (4 h), blocked = limit 0 + forced sign-out, per child PSN account through the Sony Family cloud service (unofficial API, via [`psnfamily`](https://pypi.org/project/psnfamily/)). Its Wi-Fi is never cut (it must stay online to get the block). The child must be signed in to PSN online; offline or local profiles cannot be controlled.
 - **Family Link** platform (read 0.22, **write 0.23.1**): a child's Android phone follows the same rule as any equipment, and **pc-home overrides whatever Family Link holds** (bedtime, daily limit, school time, locks and bonuses given from the app). Allowed (extra time running or schedule open) = a Family Link **bonus** up to the end of the allowed range (24 h at most, renewed), the locks cancelled; blocked = every bonus and unlock cancelled (any author), then **locked**. Each write is confirmed by its own record in the day's overrides (`GET timeLimit`), never by the « locked » state derived from the reading (a bedtime hides the phone's real state); every 15 min the day's overrides are checked and the state written again if something else holds the phone. An unconfirmed write is retried after 5, 15, then 60 min; each write is journaled (action, override id, cancellations, confirmation). Nothing is written with `ENFORCE=off` (`dry` journals what it would write). Wi-Fi and Family Link go in sequence (0.23.2): when allowed, the Wi-Fi opens first and the bonus follows `FL_WIFI_OPEN_DELAY_S` (60 s) later; when blocked, the lock goes first and the Wi-Fi is cut `FL_WIFI_BLOCK_DELAY_S` (120 s) after its confirmation (or after the start of the blocked range if the lock fails), so the phone is online to receive it. The card shows the wanted and the read state (locked or not and why, bonus until HH:MM, screen time). Google is reached with the web session of a dedicated parent Google account kept by a separate login service (the `familylink-auth` container of [HAFamilyLink](https://github.com/noiwid/HAFamilyLink), MIT; our own small client follows its API notes); the only Google POSTs are `timeLimitOverrides:batchCreate` and `timeLimitOverride/{id}?$httpMethod=DELETE` (explicit allow list). The phone's Wi-Fi follows its profile and extra time. Set `FAMILYLINK_URL` / `FAMILYLINK_API_KEY` (or Settings → Family Link) and `FAMILYLINK_GOOGLE_API_KEY`; the phone's MAC(s) are matched to the Family Link device by hand.
+- The page reloads itself when the agent version changes (0.23.3, `X-Pchome-Version` header), except while a settings form is open, so a tab left open across an upgrade does not keep the old page code.
+- An equipment blocked while its Internet access stays open (PS4 always, a phone while it receives the lock) shows « Play blocked · Internet open » / « Phone locked · Internet open » instead of « Internet allowed » (0.23.4).
 - Platform writes only on state changes, "blocked" re-asserted when the platform reads otherwise; when a platform is down or its state unknown, nothing is written to it, the Wi-Fi still follows the profile and the error shows on the card.
 - **French / English** page: flag at the top right, language detected from the browser and remembered.
 - **Usage view**: connection time per device (half a day to one week), Wi-Fi traffic when available (about 24 h), real play time and extra time granted per equipment.
@@ -55,9 +57,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.23.2 .
+docker build -t pchome-agent:0.23.4 .
 # if you build on another machine:
-docker save pchome-agent:0.23.2 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.23.4 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:

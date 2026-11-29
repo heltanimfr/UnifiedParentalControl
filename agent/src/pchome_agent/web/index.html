@@ -274,7 +274,7 @@ const TR_EXACT=new Map(Object.entries({
 "connectés":"connected","coupés par planning":"cut by schedule","appareils suivis":"devices followed",
 "trafic Wi-Fi":"Wi-Fi traffic","trafic Wi-Fi (~24 h)":"Wi-Fi traffic (~24 h)","ajouté (consoles, TV, téléphones)":"added (consoles, TV, phones)",
 "port(s) utilisé(s)":"port(s) in use","débit total":"total throughput","connecté":"connected","actif":"active",
-"Internet autorisé":"Internet allowed","Internet coupé":"Internet cut","coupé":"cut","aucun trafic":"no traffic",
+"Internet autorisé":"Internet allowed","Jeu bloqué · Internet ouvert":"Play blocked · Internet open","Téléphone verrouillé · Internet ouvert":"Phone locked · Internet open","Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage":"Internet always open: the console must stay online to receive the block","Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage":"Internet kept open a few minutes, until the phone receives the lock","Internet coupé":"Internet cut","coupé":"cut","aucun trafic":"no traffic",
 "Pas de restriction":"No restriction","Pas d'internet":"No Internet",
 "Plannings appliqués":"Schedules applied","Application arrêtée":"Enforcement stopped","Application suspendue":"Enforcement suspended",
 "Nouveau planning":"New schedule","Modifier":"Edit","Supprimer":"Delete","Enregistrer":"Save","Annuler":"Cancel","fixe":"fixed",
@@ -349,7 +349,7 @@ const TR_EXACT=new Map(Object.entries({
 "Équipements":"Equipment","Équipement":"Equipment","Nouvel équipement":"New equipment","Plateforme":"Platform","Planning":"Schedule",
 "aucune":"none","Aucun équipement.":"No equipment.","Équipement enregistré":"Equipment saved","Équipement supprimé":"Equipment deleted",
 "Ex. Switch, TV du salon, téléphone":"e.g. Switch, living-room TV, phone","ajouté (équipements)":"added (equipment)",
-"jeu autorisé":"play allowed","jeu bloqué":"play blocked","Wi-Fi toujours ouvert":"Wi-Fi always open","envoi en cours…":"sending…","à configurer":"to set up",
+"jeu autorisé":"play allowed","jeu bloqué":"play blocked","Internet toujours ouvert":"Internet always open","envoi en cours…":"sending…","à configurer":"to set up",
 "Autorisé":"Allowed","Coupé":"Cut","Pilotage de la PS4":"PS4 control",
 "Équipement : ajouter du temps ou revenir au planning":"Equipment: add time or go back to the schedule",
 "compte Nintendo non connecté (Réglages → Switch)":"Nintendo account not connected (Settings → Switch)",
@@ -647,7 +647,10 @@ function hhmm(iso){return iso?iso.slice(11,16):""}
 function dayOf(iso){if(!iso)return"";const d=new Date(iso),t=new Date();return d.toDateString()===t.toDateString()?"":DAYS_L[(d.getDay()+6)%7].toLowerCase()+" "}
 let toastT;function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,5000)}
 class NeedLogin extends Error{}
-async function getJSON(u){const r=await fetch(u,{headers:auth(),credentials:"same-origin"});if(r.status===401)throw new NeedLogin();if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}
+/* 0.23.3 : un onglet ouvert avant une mise à jour de lagent gardait lancien code (ex. carte téléphone en libellés de console) ; il se recharge dès que la version change, hors saisie */
+let PAGEV=null,STALE=false;
+function seeVersion(r){const v=r.headers.get("X-Pchome-Version");if(!v)return;if(PAGEV===null)PAGEV=v;else if(v!==PAGEV)STALE=true}
+async function getJSON(u){const r=await fetch(u,{headers:auth(),credentials:"same-origin"});seeVersion(r);if(r.status===401)throw new NeedLogin();if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}
 async function send(method,u,body){const r=await fetch(u,{method,credentials:"same-origin",headers:{...auth(),"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});if(r.status===401&&!u.endsWith("/api/login")){showLogin();throw new Error("connexion requise")}if(!r.ok){let m="HTTP "+r.status;try{m=(await r.json()).error||m}catch(e){}throw new Error(m)}return r.json()}
 
 /* ---------- onglets ---------- */
@@ -678,6 +681,12 @@ function who(x){
   return `<div class="who" data-mac="${esc(x.mac)}" data-nick="${esc(x.nickname||"")}" data-host="${esc(x.hostname)}"><span class="name" data-notr>${esc(name)}</span><button class="icon-btn edit" title="Renommer" aria-label="Renommer ${esc(name)}">${ICON.edit}</button>${x.nickname&&x.hostname?`<span class="orig">${esc(x.hostname)}</span>`:""}</div>`;
 }
 function stateBadge(x){
+  /* 0.23.4 : équipement bloqué dont le Wi-Fi reste ouvert (PS4 toujours, téléphone le temps du verrouillage) : la pastille montre le blocage, pas « Internet autorisé » */
+  const q=eqOf(x);
+  if(q&&q.platform!=="none"&&!q.allowed&&x.desired==="free"){
+    const ph=q.platform==="familylink",why=q.wifi_always_open?"Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage":"Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage";
+    return `<span class="state blocked" title="${esc(why)}">${ph?"Téléphone verrouillé":"Jeu bloqué"} · Internet ouvert</span>`;
+  }
   const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
   const eq=x.desired_by==="equipment", added=eq&&/temps additionnel/.test(x.desired_reason||"");
   const by=eq?` title="${esc(x.desired_reason||"")}"`:"";
@@ -732,7 +741,7 @@ function eqInfo(e){
     else info.push(`joué ${dur(v.played_min)}`+(v.limit_min==null?"":v.limit_min===0?" · limite 0":` / ${dur(v.limit_min)}`));
     if(v.playable_until&&e.allowed)info.push(`jouable jusqu'à ${tvTime(v.playable_until)}`);
   }
-  if(e.wifi_always_open)info.push("Wi-Fi toujours ouvert");
+  if(e.wifi_always_open)info.push("Internet toujours ouvert");
   if(!info.length)info.push(e.timer_until?`temps additionnel, puis planning ${e.profile_name}`:`suit le planning ${e.profile_name}`);
   const title=err||(e.platform==="familylink"?"Family Link : pc-home verrouille le téléphone hors planning, le déverrouille dans le planning et donne un bonus Family Link pendant le temps additionnel ; le Wi-Fi suit la même règle":e.platform==="ps4"?"Temps de jeu géré par Sony (PSN) ; l'enfant doit jouer connecté en ligne pour que la limite s'applique":
     e.platform==="nintendo"?"Contrôle parental Nintendo : sans limite quand l'équipement est autorisé, limite 0 sinon":"Temps additionnel : autorisé quel que soit le planning, puis retour automatique au planning");
@@ -1249,7 +1258,7 @@ async function load(auto){
     const od=main.querySelector("details.offline");if(od){if(od.open!==offlineOpen)od.open=offlineOpen;od.ontoggle=()=>{offlineOpen=od.open;try{localStorage.setItem("pchome-offline",od.open?"1":"0")}catch(e){}};}
   }catch(e){if(e instanceof NeedLogin)return showLogin();$("status").className="status bad";$("status").lastElementChild.textContent="Agent injoignable";toast("Agent injoignable ou refus : "+e.message)}
 }
-load();setInterval(()=>load(true),10000);
+load();setInterval(()=>{if(STALE&&!editing&&!editor&&!(kind==="prof"&&!["prof","log"].includes(conf))){location.reload();return}load(true)},10000);
 </script>
 </body>
 </html>
