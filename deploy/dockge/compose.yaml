@@ -2,7 +2,7 @@
 # Les réglages (dont le mot de passe de la box) sont dans le .env de la stack, éditable dans Dockge.
 services:
   pchome-agent:
-    image: pchome-agent:${PCHOME_VERSION:-0.23.1}
+    image: pchome-agent:${PCHOME_VERSION:-0.23.2}
     container_name: pchome-agent
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -36,6 +36,9 @@ services:
       FAMILYLINK_API_KEY: ${FAMILYLINK_API_KEY:-}
       # Clé publique de l'appli web Family Link (en-tête X-Goog-Api-Key) : sans elle, pas de lecture (voir README).
       FAMILYLINK_GOOGLE_API_KEY: ${FAMILYLINK_GOOGLE_API_KEY:-}
+      # Téléphone Family Link (0.23.2) : Wi-Fi ouvert, bonus N s plus tard ; verrou confirmé, Wi-Fi coupé N s plus tard.
+      FL_WIFI_OPEN_DELAY_S: ${FL_WIFI_OPEN_DELAY_S:-60}
+      FL_WIFI_BLOCK_DELAY_S: ${FL_WIFI_BLOCK_DELAY_S:-120}
       TIMEZONE: ${TIMEZONE:-Europe/Paris}
       TZ: ${TIMEZONE:-Europe/Paris}
       DB_PATH: /data/pchome.sqlite

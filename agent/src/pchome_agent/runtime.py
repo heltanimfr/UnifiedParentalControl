@@ -103,6 +103,13 @@ class Runtime:
         self._fl_dead: dict[str, float] = {}              # override ids cancelled (200 or 404) -> when (I4)
         self._fl_unlisted: dict[int, bool] = {}           # lock accepted though Google does not list it (I2)
         self._fl_locks: dict[int, int] = {}               # locks written in the current blocked range (I2)
+        # Family Link phones (0.23.2): Wi-Fi and Family Link in sequence. Allowed: Wi-Fi first, the bonus
+        # _fl_open_s later (the phone must be online to get it). Blocked: the lock first, Wi-Fi cut
+        # _fl_block_s after its confirmation (or after the start of the range if it is not confirmed).
+        self._fl_ph: dict[int, dict[str, Any]] = {}       # equipment id -> current phase
+        self._fl_ph_n = 0
+        self._fl_open_s = getattr(cfg, "fl_wifi_open_delay_s", 60)
+        self._fl_block_s = getattr(cfg, "fl_wifi_block_delay_s", 120)
         self._fl_verify_s = FL_VERIFY_S
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -220,6 +227,45 @@ class Runtime:
             until = None
         return decide(self._profile(eq), until, now, getattr(self.ctx, "tz", None))
 
+    def _fl_phase(self, eq: dict[str, Any], d: Decision, now: float) -> dict[str, Any]:
+        """Under _lock: phase of a Family Link phone, a new one when « allowed » changes (a phase
+        waiting for its deadline is dropped: no late opening or cut). Known at start (state already
+        written to Family Link): the phase counts as done, nothing waits."""
+        ph = self._fl_ph.get(eq["id"])
+        if ph is None or ph["allowed"] != d.allowed:
+            ps = eq.get("platform_state") or ""
+            done = ph is None and (ps.startswith("bonus@") if d.allowed else ps == "blocked")
+            self._fl_ph_n += 1
+            ph = {"n": self._fl_ph_n, "allowed": d.allowed, "since": now, "confirmed": None, "done": done,
+                  "logged": False}
+            self._fl_ph[eq["id"]] = ph
+        return ph
+
+    def _fl_cut_at(self, ph: dict[str, Any]) -> float:
+        if ph["done"]:
+            return ph["since"]
+        return (ph["confirmed"] or ph["since"]) + self._fl_block_s
+
+    def _fl_wifi(self, eq: dict[str, Any], d: Decision) -> tuple[bool, str]:
+        """Wi-Fi of a Family Link phone: open at once when allowed; when blocked, kept open until
+        the lock had time to reach the phone, then cut (also when the lock failed: the network
+        planning stays guaranteed)."""
+        now = time.time()
+        with self._lock:
+            ph = self._fl_phase(eq, d, now)
+            cut = self._fl_cut_at(ph)
+            note = None
+            if not d.allowed and now >= cut and not ph["done"] and not ph["logged"]:
+                ph["logged"] = True
+                note = ("Wi-Fi coupé après le verrouillage Family Link" if ph["confirmed"] else
+                        "Wi-Fi coupé sans confirmation du verrouillage Family Link (délai écoulé)")
+        if note:
+            level = "info" if ph["confirmed"] or getattr(self.enforcer, "mode", "off") != "on" else "error"
+            self.store.record_event(self._src(eq), level, f"{eq['name']} : {note}")
+        if not d.allowed and now < cut:
+            return True, f"{eq['name']} : Wi-Fi ouvert jusqu'à {self._hhmm(cut)}, le temps que le téléphone reçoive le verrouillage Family Link"
+        return d.allowed, f"{eq['name']} : {d.reason}"
+
     def equipment_rule(self, mac: str) -> tuple[bool, str] | None:
         """(allowed, reason) for a network device of an equipment, or None (not an equipment:
         its own planning applies). The PS4's Internet is never cut (Sony's block needs it online);
@@ -232,6 +278,8 @@ class Runtime:
         if eq["platform"] == "nintendo" and self._waiting_sync():
             return True, f"{eq['name']} : en attente de synchronisation avec Nintendo"
         d = self._decide(eq)
+        if eq["platform"] == "familylink":
+            return self._fl_wifi(eq, d)
         return d.allowed, f"{eq['name']} : {d.reason}"
 
     def equipment_until(self, mac: str) -> float | None:
@@ -239,7 +287,13 @@ class Runtime:
         eq = self._by_mac().get(mac)
         if eq is None or eq["platform"] == "ps4" or (eq["platform"] == "nintendo" and self._waiting_sync()):
             return None
-        return self._decide(eq).until
+        d = self._decide(eq)
+        if eq["platform"] == "familylink" and not d.allowed:
+            with self._lock:
+                cut = self._fl_cut_at(self._fl_phase(eq, d, time.time()))
+            if time.time() < cut:
+                return cut                    # Wi-Fi cut after the Family Link lock
+        return d.until
 
     def equipment_profile(self, mac: str) -> int | None:
         """Planning of the equipment of this device (it replaces the device's own), or None."""
@@ -317,6 +371,14 @@ class Runtime:
             pv["bonus_external"] = self._fl_external(eq, pv, now)
             pv["write_mode"] = getattr(self.enforcer, "mode", "off")
             pv["lock_unlisted"] = bool(self._fl_unlisted.get(eq["id"])) and not d.allowed
+            with self._lock:
+                ph = self._fl_phase(eq, d, now)
+                cut = self._fl_cut_at(ph)
+                bonus_at = ph["since"] + self._fl_open_s
+                pv["sequence"] = (
+                    {"kind": "cut", "at": cut} if not d.allowed and now < cut else
+                    {"kind": "bonus", "at": bonus_at} if d.allowed and not ph["done"] and now < bonus_at
+                    and not (eq["platform_state"] or "").startswith("bonus@") else None)
             out["platform_view"] = pv
         return out
 
@@ -718,10 +780,15 @@ class Runtime:
         if got is None:
             return
         d, eq, gen = got
+        with self._lock:
+            ph = self._fl_phase(eq, d, now)
+            wait_wifi = d.allowed and not ph["done"] and now < ph["since"] + self._fl_open_s
         pv = self.familylink_view(eq)
         if not pv.get("configured") or not pv.get("healthy") or not eq.get("fl_child_id") or not eq.get("fl_device_id"):
             return
         want, done, key = self._fl_want(d, eq, now)
+        if not done and wait_wifi:
+            return                                                # Wi-Fi opened, the phone reconnects first
         fail = self._fail.get(eid)
         if fail:
             if fail["want"] != key:                               # wanted state changed: no more waiting
@@ -788,6 +855,9 @@ class Runtime:
                 killed[0] += 1
                 killed[1] += 0 if self._fl_mine(dev, oid, by) else 1
                 self._fl_own_set(dev, [it for it in self._fl_own_items(dev) if it[0] != oid])
+        with self._lock:
+            ph0 = self._fl_ph.get(eid)
+            ph_n = ph0["n"] if ph0 else None
         oid, t0, end = None, time.time(), None
         code = fl.ACTION_LOCK if want == "blocked" else fl.ACTION_BONUS               # M5
         if want != "blocked" and int(want[6:]) - t0 < 60:
@@ -845,6 +915,16 @@ class Runtime:
         self._fail.pop(eid, None)
         self._dry.pop(eid, None)
         self._fl_check[eid] = time.time()
+        if want == "blocked":
+            with self._lock:                  # the Wi-Fi is cut _fl_block_s after this (same phase only)
+                ph = self._fl_ph.get(eid)
+                now = time.time()
+                if ph and ph["n"] == ph_n and not ph["allowed"] and not ph["done"] and not ph["confirmed"] \
+                        and now < self._fl_cut_at(ph):
+                    ph["confirmed"] = now
+            poke = getattr(self.enforcer, "poke", None)
+            if poke:
+                poke()
         with self._lock:
             if self._gen.get(eid, 0) != gen:
                 self._wake.set()

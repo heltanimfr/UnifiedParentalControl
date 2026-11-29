@@ -44,6 +44,8 @@ class Config:
     familylink_url: str | None = None           # FAMILYLINK_URL: login service of Family Link (http://<nas>:8099)
     familylink_api_key: str | None = None       # FAMILYLINK_API_KEY: its API key (secret, the page can set it too)
     familylink_google_api_key: str | None = None  # FAMILYLINK_GOOGLE_API_KEY: public key of the Family Link web app
+    fl_wifi_open_delay_s: int = 60              # FL_WIFI_OPEN_DELAY_S: Wi-Fi opened, Family Link bonus that much later
+    fl_wifi_block_delay_s: int = 120            # FL_WIFI_BLOCK_DELAY_S: Family Link lock confirmed, Wi-Fi cut that much later
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -75,6 +77,8 @@ class Config:
             familylink_url=(e.get("FAMILYLINK_URL") or "").strip().rstrip("/") or None,
             familylink_api_key=(e.get("FAMILYLINK_API_KEY") or "").strip() or None,
             familylink_google_api_key=(e.get("FAMILYLINK_GOOGLE_API_KEY") or "").strip() or None,
+            fl_wifi_open_delay_s=int(e.get("FL_WIFI_OPEN_DELAY_S", "60")),
+            fl_wifi_block_delay_s=int(e.get("FL_WIFI_BLOCK_DELAY_S", "120")),
         )
 
     def bbox_password(self) -> str:

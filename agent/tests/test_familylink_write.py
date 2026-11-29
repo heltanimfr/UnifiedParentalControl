@@ -141,6 +141,7 @@ def w(monkeypatch):
     r.apply_all()
     r.enforcer.mode = "on"
     r._fl_verify_s = (0, 0)
+    r._fl_open_s = r._fl_block_s = 0                               # sequence tested apart (0.23.2)
     r.update_familylink("http://svc:8099", KEY, "")
     man.read()
     pid = store.save_profile(Profile(0, "Soir", False, tuple(Window(d, 18 * 60, 20 * 60) for d in range(7))))
@@ -622,3 +623,114 @@ def test_google_calls_per_write_and_per_check(w):
     w.tick(15)
     w.r.sync_platforms()                         # check: 1 GET list, nothing to write
     assert len(w.http.gets("/timeLimit?")) - g0 == 1 and len(w.http.posts) - p0 == 3
+
+
+# -- Wi-Fi and Family Link in sequence (0.23.2) --------------------------------------------------
+def seq(w):
+    w.r._fl_open_s, w.r._fl_block_s = 60, 120
+    w.r._fl_ph.clear()
+
+
+def cut_planned(w):
+    """What the box enforcer would write for the phone: True = cut."""
+    from pchome_agent.enforcer import plan
+    profiles = {p.id: p for p in w.store.profiles()}
+    acts = plan(w.store.hosts(), profiles, w.store.assignments(), w.store.parents_id(), w.store.closed_id(),
+                frozenset(), datetime.fromtimestamp(w.clock["t"], TZ), True, override=w.r.equipment_rule)
+    return next(a.enable for a in acts if a.mac == PHONE_MAC)
+
+
+def test_blocked_lock_first_then_wifi_cut_after_its_delay(w):
+    seq(w)
+    assert cut_planned(w) is False                                 # closed, but the lock goes first
+    w.r.sync_platforms()
+    assert w.bodies() == [(CREATE, lock_body(1))] and w.http.phone_locked()
+    pv = w.pv()
+    assert pv["sequence"]["kind"] == "cut" and pv["sequence"]["at"] == T0.timestamp() + 120
+    assert "le temps que le téléphone reçoive le verrouillage Family Link" in w.r.equipment_rule(PHONE_MAC)[1]
+    assert w.r.equipment_until(PHONE_MAC) == T0.timestamp() + 120
+    w.clock["t"] += 119
+    assert cut_planned(w) is False
+    w.clock["t"] += 1
+    assert cut_planned(w) is True and w.pv()["sequence"] is None
+    assert "Phone : Wi-Fi coupé après le verrouillage Family Link" in w.events()
+    w.http.recs.append(w.http.rec(3, by=OTHER))                    # re-asserted later: the Wi-Fi stays cut
+    w.tick(15)
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and cut_planned(w) is True
+
+
+def test_allowed_wifi_first_then_bonus_after_its_delay(w):
+    seq(w)
+    w.r.sync_platforms()
+    w.clock["t"] += 120
+    assert cut_planned(w) is True
+    w.r.equipment_add(w.eid, 30)
+    assert cut_planned(w) is False                                 # Wi-Fi opened at once
+    w.r.sync_platforms()
+    assert len(w.http.posts) == 1                                  # no bonus yet: the phone reconnects
+    assert w.pv()["sequence"] == {"kind": "bonus", "at": w.clock["t"] + 60}
+    w.clock["t"] += 59
+    w.man.read()
+    w.r.sync_platforms()
+    assert len(w.http.posts) == 1
+    w.clock["t"] += 1
+    w.r.sync_platforms()
+    assert w.bodies()[-2][1] == bonus_body(1800 - 60 + M) and not w.http.phone_locked()
+    assert w.pv()["sequence"] is None
+    w.r.equipment_add(w.eid, 15)                                   # +N in the same allowed range: at once
+    w.r.sync_platforms()
+    assert w.bodies()[-2][1] == bonus_body(45 * 60 - 60 + M)
+
+
+def test_change_of_mind_during_the_wait_drops_the_sequence(w):
+    seq(w)
+    w.r.sync_platforms()                                           # lock, Wi-Fi cut at +120 s
+    w.clock["t"] += 30
+    w.r.equipment_add(w.eid, 15)                                   # allowed again before the cut
+    assert cut_planned(w) is False
+    w.clock["t"] += 100                                            # past the old deadline: no late cut
+    assert cut_planned(w) is False
+    w.r.equipment_cancel(w.eid)                                    # blocked again: a new wait, no cut yet
+    assert cut_planned(w) is False
+    w.man.read()
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1))
+    w.clock["t"] += 119
+    assert cut_planned(w) is False
+    w.clock["t"] += 1
+    assert cut_planned(w) is True
+
+
+def test_wifi_cut_anyway_when_the_lock_fails(w):
+    seq(w)
+    w.http.post_status = 403
+    w.r.sync_platforms()
+    assert w.eq()["platform_state"] is None
+    w.clock["t"] += 119
+    assert cut_planned(w) is False
+    w.clock["t"] += 1
+    assert cut_planned(w) is True                                  # the network planning stays guaranteed
+    assert "Phone : Wi-Fi coupé sans confirmation du verrouillage Family Link (délai écoulé)" in w.events()
+
+
+@pytest.mark.parametrize("mode", ["off", "dry"])
+def test_wifi_cut_after_the_delay_with_enforce_off_or_dry(w, mode):
+    seq(w)
+    w.r.enforcer.mode = mode
+    w.r.sync_platforms()
+    assert w.http.posts == []
+    w.clock["t"] += 120
+    assert cut_planned(w) is True
+
+
+def test_known_state_at_start_waits_for_nothing(w):
+    w.r.sync_platforms()                                           # blocked written (no delay)
+    seq(w)                                                         # restart: phases forgotten
+    assert cut_planned(w) is True                                  # already locked: cut at once
+
+
+def test_other_equipment_are_not_delayed(w):
+    seq(w)
+    w.r.save_equipment(w.eid, {"name": "Phone", "platform": "none", "profile_id": w.pid, "macs": [PHONE_MAC]})
+    assert cut_planned(w) is True and w.r.equipment_until(PHONE_MAC) == T0.replace(hour=18).timestamp()
