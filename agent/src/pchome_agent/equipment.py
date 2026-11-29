@@ -7,8 +7,8 @@ driver (Nintendo, Sony PS4, Google Family Link since 0.23), a planning and a tim
 One rule, computed at every tick:  allowed = timer running OR planning open now.
 It is applied to every MAC of the equipment (box, through the enforcer) and to its platform
 (Nintendo: no limit / limit 0; PS4: PS4_UNLOCK_MIN per day / limit 0 + FORCE_LOGOUT; Family Link
-(0.23): extra time running = a Family Link bonus up to its end, planning open = unlocked (4),
-closed = locked (1)). Exception kept from 0.15: the PS4's Internet is never cut (it must stay
+(0.23.1): allowed = a Family Link bonus up to the end of the allowed range, blocked = every
+bonus and unlock cancelled, then locked (1); pc-home overrides whatever Family Link holds). Exception kept from 0.15: the PS4's Internet is never cut (it must stay
 online to get the Sony block); a phone's Wi-Fi follows the same rule as any equipment.
 Pure functions only here, so the rule can be tested without I/O.
 """
@@ -57,10 +57,3 @@ def new_timer(current_until: float | None, now_ts: float, minutes: int) -> float
 def state_word(allowed: bool) -> str:
     return "allowed" if allowed else "blocked"
 
-
-def fl_state(d: Decision) -> str:
-    """Family Link state wanted: « bonus@<end> » while the timer runs (rewritten when the end
-    changes), else « allowed » (unlocked) or « blocked » (locked), as for the other platforms."""
-    if d.by == "timer" and d.allowed and d.until:
-        return f"bonus@{int(d.until)}"
-    return state_word(d.allowed)

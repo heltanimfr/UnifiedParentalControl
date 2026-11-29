@@ -16,10 +16,11 @@ import urllib.parse
 from datetime import datetime
 from typing import Any
 
+from . import familylink as fl
 from .bbox.client import BboxClient
 from .enforcer import MODES
 from .equipment import (DRIVEN, EVENT_SOURCE, EXTRA_CHOICES, PLATFORM_LABEL, PLATFORMS, READ_ONLY,
-                        Decision, decide, fl_state, new_timer, state_word)
+                        Decision, decide, new_timer, state_word)
 from .store.migrate import migrate_to_equipment
 
 log = logging.getLogger(__name__)
@@ -41,11 +42,16 @@ RETRY_STEPS_S = (RETRY_S, 900, 3600)
 PS4_TIGHT_S = 300             # PS4 timer ending within 5 min: one fresh PSN reading asked (at most every 2 min)
 PS4_TIGHT_AGE_S = 120
 QUANTUM_MIN = 15              # Sony counts daily limits by quarters of an hour
-# Family Link (0.23): Google answers 200 even for an override that does not take (HAFamilyLink
-# #141), so every write is read back, after 3 s then 5 s more if the first reading disagrees.
+# Family Link (0.23.1): Google answers 200 even for an override that does not take (HAFamilyLink
+# #141), so every write is read back in the day's overrides, after 3 s then 5 s more.
 FL_VERIFY_S = (3, 5)
-FL_BONUS_TOL_S = 180          # bonus read back: end within 3 min of the timer's end
-FL_OWN_KEY = "familylink_own_overrides"   # bonuses pc-home posted: {device id: [[override id, end ts]]}
+FL_BONUS_TOL_S = 180          # bonus read back: end within 3 min of the end asked
+FL_BONUS_MAX_S = 24 * 3600    # a bonus lasts 24 h at most (open-ended range: renewed)
+FL_RENEW_S = 3600             # open-ended range: a new 24 h bonus when ours ends within 1 h
+FL_MARGIN_S = 120             # bonus 2 min past the end of the range (the next state replaces it)
+FL_LOCK_MAX = 3               # locks written per blocked range when only « pc-home lock missing » (I2)
+FL_DAY_S = 30                 # a check forced this long after midnight (I3)
+FL_OWN_KEY = "familylink_own_overrides"   # overrides pc-home created: {device id: [[id, code, ts, end]]}
 
 
 def _ceil_quarter(minutes: float) -> int:
@@ -93,7 +99,10 @@ class Runtime:
         # a platform write is recorded only if the equipment did not change while it was sent
         self._gen: dict[int, int] = {}
         self._refresh_ts = 0.0                            # last fresh PSN reading asked by the sync
-        self._fl_ext: dict[int, str] = {}                 # Family Link bonus posted elsewhere, journaled once
+        self._fl_check: dict[int, float] = {}             # Family Link: last check of the day's overrides
+        self._fl_dead: dict[str, float] = {}              # override ids cancelled (200 or 404) -> when (I4)
+        self._fl_unlisted: dict[int, bool] = {}           # lock accepted though Google does not list it (I2)
+        self._fl_locks: dict[int, int] = {}               # locks written in the current blocked range (I2)
         self._fl_verify_s = FL_VERIFY_S
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -304,11 +313,10 @@ class Runtime:
             fail = self._fail.get(eq["id"])
             if fail and not pv.get("error"):
                 pv["error"] = f"écriture refusée : {fail['msg']}"
-            pv["wanted"] = {"state": "bonus" if fl_state(d).startswith("bonus@") else
-                            "unlocked" if d.allowed else "locked",
-                            "until": d.until if d.by == "timer" else None}
+            pv["wanted"] = {"state": "bonus" if d.allowed else "locked", "until": d.until if d.allowed else None}
             pv["bonus_external"] = self._fl_external(eq, pv, now)
             pv["write_mode"] = getattr(self.enforcer, "mode", "off")
+            pv["lock_unlisted"] = bool(self._fl_unlisted.get(eq["id"])) and not d.allowed
             out["platform_view"] = pv
         return out
 
@@ -598,7 +606,12 @@ class Runtime:
                                                            f"nouvel essai dans {delay // 60} min, puis "
                                                            f"toutes les {RETRY_STEPS_S[-1] // 60} min au plus")
 
-    # -- Family Link (0.23): lock, unlock, bonus ---------------------------------
+    # -- Family Link (0.23.1): pc-home overrides whatever Family Link holds ------
+    # Allowed (extra time running OR planning open) = a Family Link bonus (10) up to the end of the
+    # allowed range: the only override proven to be recorded, visible, cancellable and to open the
+    # phone despite bedtime, daily limit or school time. Blocked = every running bonus and every
+    # unlock cancelled (any author), then a lock (1). Confirmed by our own record in the day's
+    # overrides (GET timeLimit), never by the derived « locked » (incident of 2026-11-28).
     def _fl_own(self) -> dict[str, list]:
         raw = self.store.settings().get(FL_OWN_KEY)
         try:
@@ -607,47 +620,96 @@ class Runtime:
             data = {}
         return data if isinstance(data, dict) else {}
 
+    def _fl_own_items(self, dev: str) -> list[list]:
+        """Overrides pc-home created on a device: [[id, code, created ts, end ts or None]]."""
+        return [it for it in self._fl_own().get(dev, []) if isinstance(it, list) and len(it) == 4]
+
     def _fl_own_set(self, dev: str, items: list) -> None:
         data = self._fl_own()
         now = time.time()
-        items = [it for it in items if isinstance(it, list) and len(it) == 2 and it[1] > now - 3600][-20:]
+        items = [it for it in items if (it[3] or it[2] + 86400) > now - 3600][-30:]
         if items:
             data[dev] = items
         else:
             data.pop(dev, None)
         self.store.set_settings({FL_OWN_KEY: json.dumps(data) if data else None})
 
-    def _fl_own_ids(self, dev: str, now: float) -> list[str]:
-        """Bonuses pc-home posted on this device that may still run (Google stacks them: each
-        one is cancelled, HAFamilyLink discussion #142)."""
-        return [it[0] for it in self._fl_own().get(dev, []) if isinstance(it, list) and len(it) == 2 and it[1] > now]
-
-    def _fl_is_own(self, dev: str, pv: dict[str, Any]) -> bool:
-        """The override read was posted by pc-home: its id is one pc-home recorded, or it was
-        posted by the signed-in (dedicated) parent account."""
-        oid, by = pv.get("override_id"), pv.get("override_by")
-        if oid and any(it[0] == oid for it in self._fl_own().get(dev, []) if isinstance(it, list) and it):
+    def _fl_mine(self, dev: str, oid: str | None, by: str | None) -> bool:
+        """An override pc-home posted: an id it recorded, or the signed-in (dedicated) account as
+        author (override[8], same format as myUserId: checked on 2026-11-28)."""
+        if oid and any(it[0] == oid for it in self._fl_own_items(dev)):
             return True
         acc = getattr(self.familylink, "account_id", None)
         return bool(by and acc and by == acc)
 
     def _fl_external(self, eq: dict[str, Any], pv: dict[str, Any], now: float) -> bool:
+        """A bonus read on the phone that pc-home did not post (shown on the card; replaced)."""
         bu = pv.get("bonus_until")
-        return bool(bu and bu > now and not self._fl_is_own(eq.get("fl_device_id") or "", pv))
+        return bool(bu and bu > now and not self._fl_mine(eq.get("fl_device_id") or "", pv.get("override_id"),
+                                                           pv.get("override_by")))
+
+    def _fl_live(self, recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The listed overrides minus those pc-home already cancelled (Google may keep listing them, I4)."""
+        return [r for r in recs if r["id"] not in self._fl_dead]
+
+    @staticmethod
+    def _fl_bonus_on(r: dict[str, Any], now: float) -> bool:
+        """A running bonus; one whose end cannot be read counts as running for 24 h (M1)."""
+        return r["code"] in fl.BONUS_CODES and (r["end"] > now if r["end"] else r["ts"] > now - 86400)
+
+    def _fl_want(self, d: Decision, eq: dict[str, Any], now: float) -> tuple[str, bool, str]:
+        """(state to write, already written, key): « blocked », or « bonus@<end> » up to the end of
+        the allowed range (24 h at most; an open-ended range is renewed FL_RENEW_S before its end)."""
+        ps = eq["platform_state"] or ""
+        if not d.allowed:
+            return "blocked", ps == "blocked", "blocked"
+        if d.until and d.until <= now + FL_BONUS_MAX_S - FL_MARGIN_S:
+            want = f"bonus@{int(d.until)}"
+            return want, ps == want, want
+        if ps.startswith("bonus@") and ps[6:].isdigit():
+            end = int(ps[6:])
+            if end - now > FL_RENEW_S and (d.until is None or end <= d.until):
+                return ps, True, "open"
+        return f"bonus@{int(now + FL_BONUS_MAX_S - FL_MARGIN_S)}", False, "open"
 
     def _fl_what(self, want: str) -> str:
         if want.startswith("bonus@"):
             return f"bonus jusqu'à {self._hhmm(int(want[6:]))}"
-        return "déverrouillé" if want == "allowed" else "verrouillé"
+        return "verrouillé"
+
+    def _fl_missing(self, dev: str, want: str, recs: list[dict[str, Any]], now: float,
+                    unlisted: bool = False) -> str | None:
+        """Why the overrides of the day do not hold the wanted state (None: they do)."""
+        recs = self._fl_live(recs)
+        locks = [r for r in recs if r["code"] in fl.LOCK_CODES + fl.UNLOCK_CODES]
+        last_lock = locks[-1] if locks else None
+        bonuses = [r for r in recs if self._fl_bonus_on(r, now)]
+        if want == "blocked":
+            if bonuses:
+                return "bonus actif"
+            if last_lock is not None and last_lock["code"] in fl.UNLOCK_CODES:
+                return "déverrouillage actif"
+            if unlisted:                          # our lock is not listed: no contrary is enough (I2)
+                return None
+            if last_lock is None or not self._fl_mine(dev, last_lock["id"], last_lock["by"]):
+                return "verrouillage pc-home absent"
+            return None
+        end = int(want[6:])
+        ours = [r for r in bonuses if self._fl_mine(dev, r["id"], r["by"]) and r["end"]
+                and r["end"] >= min(end, now + FL_BONUS_MAX_S) - FL_BONUS_TOL_S]
+        if not ours:
+            return "bonus pc-home absent"
+        if last_lock and last_lock["code"] in fl.LOCK_CODES and last_lock["ts"] > max(r["ts"] for r in ours):
+            return "verrouillage posé après le bonus"
+        return None
 
     def _sync_fl(self, eq: dict[str, Any]) -> None:
-        """Family Link, same contract as the consoles: written only when the wanted state changes
-        (« +N », its end, « back to the planning », planning range, save), « locked » re-asserted at
-        most every 15 min when a fresh reading shows the phone unlocked (never over a bonus), a
-        pc-home bonus written again once after midnight if Google dropped it. A bonus posted in
-        the Family Link app is left alone (journaled once): nothing is written to that phone
-        until it is over. Nothing is written while the reading is unknown, stale, expired or in
-        error, nor with ENFORCE=off; ENFORCE=dry journals what would be written."""
+        """Family Link: written when the wanted state changes (« +N », its end, « back to the
+        planning », planning range, save), then checked every REASSERT_S against the day's
+        overrides and written again when anything else holds the phone (bedtime unlock, app lock,
+        app bonus, override gone after midnight...). Nothing is written while the reading is
+        unknown, stale, expired, refused or in error, nor with ENFORCE=off; ENFORCE=dry journals
+        once per state what would be written. A refused or unconfirmed write waits 5, 15, 60 min."""
         if self.familylink is None:
             return
         now = time.time()
@@ -659,48 +721,49 @@ class Runtime:
         pv = self.familylink_view(eq)
         if not pv.get("configured") or not pv.get("healthy") or not eq.get("fl_child_id") or not eq.get("fl_device_id"):
             return
-        want = fl_state(d)
-        bu = pv.get("bonus_until")
-        bonus_on = bool(bu and bu > now)
-        if self._fl_external(eq, pv, now):
-            key = f"{pv.get('override_id')}/{int(bu)}"
-            if self._fl_ext.get(eid) != key:
-                self._fl_ext[eid] = key
-                self.store.record_event(self._src(eq), "info",
-                                        f"{eq['name']} : bonus Family Link posé hors pc-home jusqu'à "
-                                        f"{self._hhmm(bu)}, laissé tel quel")
-            return
-        self._fl_ext.pop(eid, None)
+        want, done, key = self._fl_want(d, eq, now)
         fail = self._fail.get(eid)
         if fail:
-            if fail["want"] != want:                              # wanted state changed: no more waiting
+            if fail["want"] != key:                               # wanted state changed: no more waiting
                 self._fail.pop(eid, None)
             elif now - fail["ts"] < RETRY_STEPS_S[min(fail["count"], len(RETRY_STEPS_S)) - 1]:
                 return
-        last = eq["platform_ts"] or 0
-        fresh_since = (pv.get("read_ts") or 0) > last
+        if not done:
+            self._write_fl(eq, d, want, key, gen)
+            return
+        if getattr(self.enforcer, "mode", "off") != "on":
+            return
+        last = self._fl_check.get(eid, 0)
         tz = getattr(self.ctx, "tz", None)
-        if want != eq["platform_state"]:
-            self._write_fl(eq, d, want, pv, gen)
-        elif (want == "blocked" and pv.get("locked") is False and not bonus_on and fresh_since
-              and now - last >= REASSERT_S):
-            self._write_fl(eq, d, want, pv, gen, was="allowed")
-        elif (want.startswith("bonus@") and pv.get("locked") is True and not bonus_on and fresh_since
-              and d.until and d.until - now > 120
-              and datetime.fromtimestamp(last, tz).date() != datetime.fromtimestamp(now, tz).date()):
-            self._write_fl(eq, d, want, pv, gen, was="minuit")      # bonus dropped at the change of day
+        at = datetime.fromtimestamp(now, tz)
+        new_day = (datetime.fromtimestamp(last, tz).date() != at.date()
+                   and at.hour * 3600 + at.minute * 60 + at.second >= FL_DAY_S)       # I3
+        if now - last < REASSERT_S and not new_day:
+            return
+        self._fl_check[eid] = now                                 # one check (1 GET) per 15 min, + one at midnight
+        try:
+            recs = self.familylink.overrides(eq["fl_child_id"], eq["fl_device_id"])
+        except Exception as e:
+            log.warning("familylink: check of %s failed: %s", eq["name"], e.__class__.__name__)
+            return
+        why = self._fl_missing(eq["fl_device_id"], want, recs, now, self._fl_unlisted.get(eid, False))
+        if why == "verrouillage pc-home absent" and self._fl_locks.get(eid, 0) >= FL_LOCK_MAX:
+            return                                                # capped: no contrary override read (I2)
+        if why:
+            self._write_fl(eq, d, want, key, gen, was=why)
 
-    def _write_fl(self, eq: dict[str, Any], d: Decision, want: str, pv: dict[str, Any], gen: int,
+    def _write_fl(self, eq: dict[str, Any], d: Decision, want: str, key: str, gen: int,
                   was: str | None = None) -> None:
-        """Cancels the bonuses pc-home posted on the phone, then writes the wanted state (bonus of
-        the time left, unlock or lock), then reads it back to confirm."""
+        """blocked: cancel every running bonus and every unlock (any author), then lock (1).
+        bonus@end: post our bonus first (no gap), then cancel the other bonuses and the locks.
+        Then read the day's overrides back and look for our own record."""
         eid, man = eq["id"], self.familylink
         child, dev = eq["fl_child_id"], eq["fl_device_id"]
         what = self._fl_what(want)
         mode = getattr(self.enforcer, "mode", "off")
         if mode != "on":
-            if mode == "dry" and self._dry.get(eid) != want:
-                self._dry[eid] = want
+            if mode == "dry" and self._dry.get(eid) != key:
+                self._dry[eid] = key
                 self.store.record_event(self._src(eq), "info", f"simulation : {eq['name']} : écrirait "
                                         f"{'autorisé' if d.allowed else 'bloqué'} ({d.reason}), Family Link : {what}")
             return
@@ -709,85 +772,129 @@ class Runtime:
             with self._lock:
                 if self._gen.get(eid, 0) == gen:
                     return False
-                self.store.set_equipment(eid, platform_state=None)   # written again at the next round
             self._wake.set()
             return True
-        try:
-            own = set(self._fl_own_ids(dev, time.time()))
-            if pv.get("bonus_until") and pv.get("override_id") and self._fl_is_own(dev, pv):
-                own.add(pv["override_id"])
-            for oid in sorted(own):
+        with self._lock:                  # state unknown until the write is confirmed (E5, E7)
+            if self._gen.get(eid, 0) == gen:
+                self.store.set_equipment(eid, platform_state=None)
+        killed = [0, 0]                   # cancelled, of which not posted by pc-home
+
+        def cancel(ids: dict[str, str | None]) -> None:
+            for oid, by in ids.items():
+                if oid in self._fl_dead:
+                    continue
                 man.cancel(child, oid)
-                self._fl_own_set(dev, [it for it in self._fl_own().get(dev, []) if it[0] != oid])
+                self._fl_dead[oid] = time.time()                      # 200 or 404: gone for pc-home (I4)
+                killed[0] += 1
+                killed[1] += 0 if self._fl_mine(dev, oid, by) else 1
+                self._fl_own_set(dev, [it for it in self._fl_own_items(dev) if it[0] != oid])
+        oid, t0, end = None, time.time(), None
+        code = fl.ACTION_LOCK if want == "blocked" else fl.ACTION_BONUS               # M5
+        if want != "blocked" and int(want[6:]) - t0 < 60:
+            return                                # the range ends within a minute: the next state follows
+        cut = time.time() - 2 * 86400
+        self._fl_dead = {k: v for k, v in self._fl_dead.items() if v > cut}
+        if want == "blocked":
+            self._fl_locks[eid] = self._fl_locks.get(eid, 0) + 1
+        else:
+            self._fl_locks.pop(eid, None)
+        self._fl_unlisted.pop(eid, None)
+        try:
+            now = time.time()
+            recs = self._fl_live(man.overrides(child, dev))
+            own_bonus = {it[0]: None for it in self._fl_own_items(dev) if it[1] in fl.BONUS_CODES and it[3]
+                         and it[3] > now}
+            if want == "blocked":
+                kill = {r["id"]: r["by"] for r in recs if r["code"] in fl.UNLOCK_CODES or self._fl_bonus_on(r, now)}
+                cancel({**own_bonus, **kill})
                 if moved():
                     return
-            if want.startswith("bonus@"):
-                secs = int(-(-(d.until - time.time()) // 1))
-                if secs < 60:                     # the timer ends within a minute: the planning follows
-                    return
-                secs = min(secs, 24 * 3600)
-                oid = man.write(child, dev, 10, secs)
+                t0 = time.time()
+                oid = man.write(child, dev, fl.ACTION_LOCK)
                 if oid:
-                    self._fl_own_set(dev, self._fl_own().get(dev, []) + [[oid, time.time() + secs]])
+                    self._fl_own_set(dev, self._fl_own_items(dev) + [[oid, fl.ACTION_LOCK, t0, None]])
             else:
-                man.write(child, dev, 4 if d.allowed else 1)
+                target = int(want[6:])
+                t0 = time.time()
+                secs = max(fl.BONUS_MIN_S, min(fl.BONUS_MAX_S, int(target - t0) + FL_MARGIN_S))
+                end = t0 + secs
+                oid = man.write(child, dev, fl.ACTION_BONUS, secs)
+                if oid:
+                    self._fl_own_set(dev, self._fl_own_items(dev) + [[oid, fl.ACTION_BONUS, t0, end]])
+                kill = {r["id"]: r["by"] for r in recs if r["id"] != oid and (r["code"] in fl.LOCK_CODES
+                        or self._fl_bonus_on(r, now))}
+                own_locks = {it[0]: None for it in self._fl_own_items(dev) if it[1] in fl.LOCK_CODES}   # I1: listed or not
+                cancel({**{k: v for k, v in own_bonus.items() if k != oid}, **own_locks, **kill})
         except Exception as e:
-            self._write_failed(eq, "Family Link", str(e) or e.__class__.__name__, want, gen)
+            self.store.record_event(self._src(eq), "info", self._fl_trace(eq, code, oid, killed, "échec"))
+            self._write_failed(eq, "Family Link", str(e) or e.__class__.__name__, key, gen)
             return
         if moved():
             return
-        ok, seen = self._fl_confirm(child, dev, d, want)
-        if ok is False:
-            self._write_failed(eq, "Family Link", f"non confirmée par la relecture, état lu : {seen}", want, gen)
+        ok, seen, rec = self._fl_confirm(child, dev, oid, code, t0, end)
+        if ok and rec is None and code == fl.ACTION_LOCK:
+            self._fl_unlisted[eid] = True
+        shown = oid
+        if ok and not oid and rec:                # id not in Google's answer: taken from the list
+            oid, shown = rec["id"], f"{rec['id']} (id lu dans la liste)"
+            self._fl_own_set(dev, self._fl_own_items(dev) + [[oid, code, t0, end]])
+        self.store.record_event(self._src(eq), "info", self._fl_trace(eq, code, shown, killed, seen))
+        if not ok:
+            self._write_failed(eq, "Family Link", f"non confirmée par la relecture ({seen})", key, gen)
             return
-        if ok and want.startswith("bonus@"):           # id not in Google's answer: taken from the reading
-            v = man.device(child, dev)
-            items = self._fl_own().get(dev, [])
-            if v.get("override_id") and v.get("bonus_until") and not any(it[0] == v["override_id"] for it in items):
-                self._fl_own_set(dev, items + [[v["override_id"], v["bonus_until"]]])
         self._fail.pop(eid, None)
         self._dry.pop(eid, None)
+        self._fl_check[eid] = time.time()
         with self._lock:
             if self._gen.get(eid, 0) != gen:
-                self.store.set_equipment(eid, platform_state=None)
                 self._wake.set()
                 return
             self.store.set_equipment(eid, platform_state=want, platform_ts=time.time())
-        tail = "" if ok else " (relecture impossible)"
-        if was == "minuit":
-            self.store.record_event(self._src(eq), "info", f"{eq['name']} : Family Link : {what} (reposé après minuit)"
-                                                          f"{tail}")
-        elif was is not None:
-            self.store.record_event(self._src(eq), "info",
-                                    f"{eq['name']} : ré-application : blocage rétabli (état lu : {was}){tail}")
+        if was is not None:
+            self.store.record_event(self._src(eq), "info", f"{eq['name']} : ré-application Family Link ({was}) : {what}")
         else:
             self.store.record_event(self._src(eq), "ok", f"{eq['name']} : {'autorisé' if d.allowed else 'bloqué'} "
-                                                        f"({d.reason}), Family Link : {what}{tail}")
+                                                        f"({d.reason}), Family Link : {what}")
 
-    def _fl_confirm(self, child: str, dev: str, d: Decision, want: str) -> tuple[bool | None, str | None]:
-        """(confirmed, state read): True / False, or None when it could not be read again."""
-        seen = None
+    def _fl_trace(self, eq: dict[str, Any], code: int, oid: str | None, killed: list[int], seen: str) -> str:
+        """One journal line per write, enough to rebuild it (no secret: ids are not credentials)."""
+        label = {fl.ACTION_LOCK: "verrouiller", fl.ACTION_BONUS: "bonus"}.get(code, str(code))
+        return (f"{eq['name']} : écriture Family Link : action {code} ({label}), appareil …{eq['fl_device_id'][-6:]}, "
+                f"override {oid or 'sans id dans la réponse'}, {killed[0]} annulé(s) dont {killed[1]} hors pc-home, "
+                f"confirmation : {seen}")
+
+    def _fl_confirm(self, child: str, dev: str, oid: str | None, code: int, t0: float,
+                    end: float | None) -> tuple[bool, str, dict[str, Any] | None]:
+        """Our record in the day's overrides (by id; without id: same code, our account, created
+        since the write); a bonus must also end within FL_BONUS_TOL_S of what was asked."""
+        acc = getattr(self.familylink, "account_id", None)
         for delay in self._fl_verify_s:
             if delay and self._stop.wait(delay):
-                return None, None
+                return False, "arrêt du service", None
             try:
-                self.familylink.read(force=True)
-            except Exception:
-                return None, None
-            v = self.familylink.device(child, dev)
-            if not v.get("healthy") or v.get("locked") is None:
-                return None, None
-            bu = v.get("bonus_until")
-            seen = f"bonus jusqu'à {self._hhmm(bu)}" if bu else "verrouillé" if v["locked"] else "déverrouillé"
-            if want == "blocked":
-                ok = v["locked"] is True
-            elif want == "allowed":
-                ok = v["locked"] is False
-            else:
-                ok = bool(bu) and abs(bu - (d.until or 0)) <= FL_BONUS_TOL_S
-            if ok:
-                return True, seen
-        return False, seen
+                recs = self.familylink.overrides(child, dev)
+            except Exception as e:
+                return False, f"relecture impossible : {str(e) or e.__class__.__name__}", None
+            for r in reversed(recs):
+                if (r["id"] == oid) if oid else (r["code"] == code and acc and r["by"] == acc and r["ts"] >= t0 - 30):
+                    if end is not None and not (r["end"] and abs(r["end"] - end) <= FL_BONUS_TOL_S):
+                        return False, "bonus lu avec une autre fin", r
+                    return True, "override lu", r
+        if code == fl.ACTION_LOCK and self._fl_no_contrary(child, dev, recs, t0):
+            return True, "verrouillé (verrou non listé par Google)", None     # I2
+        return False, "override absent de la liste", None
+
+    def _fl_no_contrary(self, child: str, dev: str, recs: list[dict[str, Any]], t0: float) -> bool:
+        """Our lock is not listed (seen during a bedtime, 2026-11-28): accepted when nothing
+        contrary is read, neither in the list (running bonus, unlock) nor at [0] of appliedTimeLimits."""
+        now = time.time()
+        live = self._fl_live(recs)
+        if any(self._fl_bonus_on(r, now) or r["code"] in fl.UNLOCK_CODES for r in live):
+            return False
+        v = self.familylink.device(child, dev)
+        if v.get("override_id") in self._fl_dead:
+            return True
+        return not (v.get("override") in fl.UNLOCK_CODES or (v.get("bonus_until") or 0) > now)
 
     def run_sync(self) -> None:
         """Thread: platform sync every SYNC_S, and at once after a change (poke)."""

@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.23.0.
+Status: personal project, in daily use at home. Version 0.23.1.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -18,7 +18,7 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 - **Equipment** (0.21): one model for the Switch, the PS4, the TV and the children's phones. An equipment groups one or more network devices (e.g. a console's Wi-Fi and dock, a phone's random and MLO MACs), an optional platform driver and a profile. One rule: **allowed = extra time running OR profile open now**, applied to every MAC (box) and to the platform. "+15 min" to "+3 h" opens it until a clock time (added to the time running, goes on after midnight), then the profile takes over again; "back to planning" stops it at once. The old Blocked / Unblocked console modes are replaced by the profiles "No Internet" / "No restriction" or your own.
 - **Nintendo Switch** platform: allowed = no daily limit, blocked = limit 0 with suspension, through the Nintendo parental-control service (unofficial API, via [`pynintendoparental`](https://pypi.org/project/pynintendoparental/)).
 - **PlayStation 4** platform: allowed = daily limit `PS4_UNLOCK_MIN` (4 h), blocked = limit 0 + forced sign-out, per child PSN account through the Sony Family cloud service (unofficial API, via [`psnfamily`](https://pypi.org/project/psnfamily/)). Its Wi-Fi is never cut (it must stay online to get the block). The child must be signed in to PSN online; offline or local profiles cannot be controlled.
-- **Family Link** platform (read 0.22, **write 0.23**): a child's Android phone follows the same rule as any equipment. Extra time running = a Family Link **bonus** up to its end time (rewritten on « +N », cancelled on « back to the schedule » or at its end), schedule open = **unlocked**, closed = **locked**. pc-home writes only when the wanted state changes (and restores the lock at most every 15 min if the phone was unlocked elsewhere), reads the state back after each write, leaves alone a bonus given in the Family Link app, and writes nothing with `ENFORCE=off` (`dry` journals what it would write). Turn off the daily limit, bedtime and school time in the Family Link app: pc-home decides (the settings page warns when the reading still shows them). The card shows the wanted and the read state (locked or not and why, bonus until HH:MM, screen time). Google is reached with the web session of a dedicated parent Google account kept by a separate login service (the `familylink-auth` container of [HAFamilyLink](https://github.com/noiwid/HAFamilyLink), MIT; our own small client follows its API notes); the only Google POSTs are `timeLimitOverrides:batchCreate` and `timeLimitOverride/{id}?$httpMethod=DELETE` (explicit allow list). The phone's Wi-Fi follows its profile and extra time. Set `FAMILYLINK_URL` / `FAMILYLINK_API_KEY` (or Settings → Family Link) and `FAMILYLINK_GOOGLE_API_KEY`; the phone's MAC(s) are matched to the Family Link device by hand.
+- **Family Link** platform (read 0.22, **write 0.23.1**): a child's Android phone follows the same rule as any equipment, and **pc-home overrides whatever Family Link holds** (bedtime, daily limit, school time, locks and bonuses given from the app). Allowed (extra time running or schedule open) = a Family Link **bonus** up to the end of the allowed range (24 h at most, renewed), the locks cancelled; blocked = every bonus and unlock cancelled (any author), then **locked**. Each write is confirmed by its own record in the day's overrides (`GET timeLimit`), never by the « locked » state derived from the reading (a bedtime hides the phone's real state); every 15 min the day's overrides are checked and the state written again if something else holds the phone. An unconfirmed write is retried after 5, 15, then 60 min; each write is journaled (action, override id, cancellations, confirmation). Nothing is written with `ENFORCE=off` (`dry` journals what it would write). The card shows the wanted and the read state (locked or not and why, bonus until HH:MM, screen time). Google is reached with the web session of a dedicated parent Google account kept by a separate login service (the `familylink-auth` container of [HAFamilyLink](https://github.com/noiwid/HAFamilyLink), MIT; our own small client follows its API notes); the only Google POSTs are `timeLimitOverrides:batchCreate` and `timeLimitOverride/{id}?$httpMethod=DELETE` (explicit allow list). The phone's Wi-Fi follows its profile and extra time. Set `FAMILYLINK_URL` / `FAMILYLINK_API_KEY` (or Settings → Family Link) and `FAMILYLINK_GOOGLE_API_KEY`; the phone's MAC(s) are matched to the Family Link device by hand.
 - Platform writes only on state changes, "blocked" re-asserted when the platform reads otherwise; when a platform is down or its state unknown, nothing is written to it, the Wi-Fi still follows the profile and the error shows on the card.
 - **French / English** page: flag at the top right, language detected from the browser and remembered.
 - **Usage view**: connection time per device (half a day to one week), Wi-Fi traffic when available (about 24 h), real play time and extra time granted per equipment.
@@ -55,9 +55,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.23.0 .
+docker build -t pchome-agent:0.23.1 .
 # if you build on another machine:
-docker save pchome-agent:0.23.0 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.23.1 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:

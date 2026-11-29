@@ -15,7 +15,10 @@ documentation, not a copy of the project.
 
 Reads are GETs. The only POSTs to Google are the paths of WRITE_PATHS (an explicit allow list,
 checked again by the transport): timeLimitOverrides:batchCreate (1 = lock, 4 = unlock, 10 = bonus)
-and timeLimitOverride/{id}?$httpMethod=DELETE (cancel a bonus). The runtime decides when to write
+and timeLimitOverride/{id}?$httpMethod=DELETE (cancel an override). The overrides of the day are
+read back from GET timeLimit (r[1][2]: [id, createdMs, code, device, ..., author at [8], ...]); a write
+is confirmed by its own record there, never by the « locked » state derived from appliedTimeLimits
+(a bedtime hides the phone's real state, incident of 2026-11-28). The runtime decides when to write
 (equipment rule, ENFORCE); this module never writes on its own. The other POST goes to the LOGIN
 SERVICE on the LAN (/api/auth/start, which opens its own Chromium for the parent to sign in).
 No HTTP redirect is ever followed (cookies and keys would go along with it). Cookies and the
@@ -68,7 +71,6 @@ _GID = r"[A-Za-z0-9_-]{1,128}"
 WRITE_PATHS = ((re.compile(rf"^/people/{_GID}/timeLimitOverrides:batchCreate$"), ""),
                (re.compile(rf"^/people/{_GID}/timeLimitOverride/{_GID}$"), "$httpMethod=DELETE"))
 _GOOGLE = urllib.parse.urlsplit(GOOGLE_BASE)
-_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def is_google(url: str) -> bool:
@@ -321,11 +323,17 @@ class FamilyLinkClient:
         return self._get(jar, f"/people/{urllib.parse.quote(child_id, safe='')}/appliedTimeLimits",
                          [("capabilities", "TIME_LIMIT_CLIENT_CAPABILITY_SCHOOLTIME")], protobuf=True)
 
+    def time_limit(self, jar: dict[str, str], child_id: str) -> Any:
+        """GET timeLimit: the weekly rules and the list of the day's overrides (HAFamilyLink analysis)."""
+        return self._get(jar, f"/people/{urllib.parse.quote(child_id, safe='')}/timeLimit",
+                         [("capabilities", "TIME_LIMIT_CLIENT_CAPABILITY_SCHOOLTIME"),
+                          ("timeLimitKey.type", "SUPERVISED_DEVICES")], protobuf=True)
+
 
 # -- parsing (pure functions) ---------------------------------------------------
 def find_override_id(resp: bytes, action: int, device_id: str) -> str | None:
-    """Id of the override just created, from the batchCreate answer: the record
-    [id, createdMs, action, device, ...] (HAFamilyLink analysis), else the first UUID of the text."""
+    """Id of the override just created, from the batchCreate answer: only the record
+    [id, createdMs, action, device, ...] (HAFamilyLink analysis); None otherwise (no guess)."""
     try:
         data = json.loads(resp or b"null")
     except ValueError:
@@ -340,8 +348,46 @@ def find_override_id(resp: bytes, action: int, device_id: str) -> str | None:
             stack.extend(x)
         elif isinstance(x, dict):
             stack.extend(x.values())
-    m = _UUID_RE.search((resp or b"").decode("utf-8", "replace"))
-    return m.group(0) if m else None
+    return None
+
+
+def _record(item: Any, device_id: str) -> dict[str, Any] | None:
+    """One override record of a device: {"id", "ts" (s), "code", "by", "end" (bonus end, s)}."""
+    if not (isinstance(item, list) and len(item) > 3 and isinstance(item[0], str) and item[0]
+            and isinstance(item[2], int) and not isinstance(item[2], bool) and item[3] == device_id):
+        return None
+    created = _int(item[1])
+    if created is None:
+        return None
+    end = None
+    if item[2] == 10 and len(item) > 13 and isinstance(item[13], list) and item[13] \
+            and isinstance(item[13][0], list) and item[13][0]:
+        secs = _int(item[13][0][0])
+        end = created / 1000 + secs if secs is not None else None
+    elif item[2] == 6 and len(item) > 10 and isinstance(item[10], list) and item[10]:
+        msd = _int(item[10][0])
+        end = (created + msd) / 1000 if msd is not None else None
+    if end is None and item[2] in BONUS_CODES and len(item) > 9 and (_int(item[9]) or 0) > created:
+        end = _int(item[9]) / 1000                  # end time given as is (layout seen on some records)
+    return {"id": item[0], "ts": created / 1000, "code": item[2],
+            "by": item[8] if len(item) > 8 and isinstance(item[8], str) and item[8] else None, "end": end}
+
+
+def parse_overrides(data: Any, device_id: str) -> list[dict[str, Any]]:
+    """Overrides of the day for one device, oldest first, from GET timeLimit: the lists of r[1]
+    (the override block is r[1][2]; HAFamilyLink scans every list of r[1] the same way). Bedtime
+    and school time overrides (type 9, no device) are left out."""
+    if not isinstance(data, list) or len(data) < 2 or not isinstance(data[1], list):
+        raise FamilyLinkError("Google : liste des overrides illisible")
+    out, seen = [], set()
+    for element in data[1]:
+        if isinstance(element, list):
+            for item in element:
+                r = _record(item, device_id)
+                if r and r["id"] not in seen:
+                    seen.add(r["id"])
+                    out.append(r)
+    return sorted(out, key=lambda r: r["ts"])
 
 
 def parse_members(data: Any) -> dict[str, Any]:
@@ -650,10 +696,13 @@ class FamilyLinkManager:
     def _writer(self) -> tuple[FamilyLinkClient, int, dict[str, str]]:
         with self._lock:
             client, gen, state, dead = self._client, self._gen, self.state, self._dead_fp
+            waiting = self._refused and self._clock() < self._retry_at
         if client is None:
             raise FamilyLinkError(f"Family Link non configuré : {self._missing}")
         if state == "expired":
             raise SessionExpired("session Google expirée, à refaire")
+        if waiting:                          # the refusal delay is shared by readings and writes
+            raise GoogleRefused("Google : accès refusé, délai de nouvel essai en cours")
         jar = client.cookie_jar()
         if dead and fingerprint(jar) == dead:
             raise SessionExpired("session Google expirée, à refaire")
@@ -665,23 +714,41 @@ class FamilyLinkManager:
                 self._dead_fp = fingerprint(jar)
                 self._set("expired", str(e))
 
+    def _refusal(self, gen: int, e: Exception) -> None:
+        """Under _lock: Google refused (403, 429): next call after 5, 15, then 60 min."""
+        if self._gen == gen:
+            self._refused += 1
+            delay = REFUSED_STEPS_S[min(self._refused, len(REFUSED_STEPS_S)) - 1]
+            self._retry_at = self._clock() + delay
+            self._set("error", f"{e}, nouvel essai dans {delay // 60} min")
+
+    def _call(self, fn: Callable[..., Any], *args: Any) -> Any:
+        client, gen, jar = self._writer()
+        try:
+            out = fn(client, jar, *args)
+        except SessionExpired as e:
+            self._session_over(gen, jar, e)
+            raise
+        except GoogleRefused as e:
+            with self._lock:
+                self._refusal(gen, e)
+            raise
+        with self._lock:                     # a call that went through ends the refusal steps (M7)
+            if self._gen == gen:
+                self._refused, self._retry_at = 0, 0.0
+        return out
+
     def write(self, child_id: str, device_id: str, action: int, seconds: int | None = None) -> str | None:
         """Lock (1), unlock (4) or bonus (10) one device; returns the new override id (or None)."""
-        client, gen, jar = self._writer()
-        try:
-            return client.override(jar, child_id, device_id, action, seconds)
-        except SessionExpired as e:
-            self._session_over(gen, jar, e)
-            raise
+        return self._call(lambda c, jar: c.override(jar, child_id, device_id, action, seconds))
 
     def cancel(self, child_id: str, override_id: str) -> bool:
-        """Cancels a bonus pc-home posted; False when Google no longer knows it."""
-        client, gen, jar = self._writer()
-        try:
-            return client.cancel_override(jar, child_id, override_id)
-        except SessionExpired as e:
-            self._session_over(gen, jar, e)
-            raise
+        """Cancels an override (any author); False when Google no longer knows it."""
+        return self._call(lambda c, jar: c.cancel_override(jar, child_id, override_id))
+
+    def overrides(self, child_id: str, device_id: str) -> list[dict[str, Any]]:
+        """The day's overrides of one device (GET timeLimit), oldest first."""
+        return parse_overrides(self._call(lambda c, jar: c.time_limit(jar, child_id)), device_id)
 
     # -- readings ------------------------------------------------------------------
     def wanted(self) -> None:
@@ -765,12 +832,7 @@ class FamilyLinkManager:
                 done(expired)
                 return
             except GoogleRefused as e:
-                def refused(e=e):
-                    self._refused += 1
-                    delay = REFUSED_STEPS_S[min(self._refused, len(REFUSED_STEPS_S)) - 1]
-                    self._retry_at = now + delay
-                    self._set("error", f"{e}, nouvel essai dans {delay // 60} min")
-                done(refused)
+                done(lambda e=e: self._refusal(gen, e))
                 return
             except FamilyLinkError as e:
                 done(lambda: self._set("error", str(e)))

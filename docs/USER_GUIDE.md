@@ -160,21 +160,21 @@ The child must play **signed in to PSN and online**: offline or local profiles c
 
 ### Family Link
 
-Since 0.23 **pc-home drives Family Link** for each phone equipment, with the same rule as the consoles:
+Since 0.23 **pc-home drives Family Link** for each phone equipment, and **its schedule and extra time come before anything set in Family Link** (bedtime, daily limit, school time, locks and bonuses given from the app):
 
 | Equipment | Family Link |
 |---|---|
-| Extra time running (**+N**) | **bonus** up to the end time (a new **+N** rewrites it) |
-| **Revenir au planning** or end of the extra time | pc-home's bonus cancelled, then the schedule's state |
-| Schedule open | **unlocked** |
-| Schedule closed | **locked** |
+| Extra time running (**+N**) | **bonus** up to the end of the extra time (a new **+N** gives a new bonus, then the old one is cancelled) |
+| Schedule open | **bonus** up to the end of the schedule's range (24 h at most, renewed one hour before its end) |
+| Blocked (schedule closed, **Revenir au planning**, end of the extra time) | every bonus and unlock cancelled, including those given from the app, then **locked** |
 
-- **pc-home decides**: in the Family Link app, **turn off the daily limit, bedtime and school time** of every phone pc-home drives, otherwise Family Link locks the phone again by itself. **Réglages → Family Link** recalls it and warns, under **pc-home décide**, when the last reading still shows one of them.
-- pc-home writes only when the wanted state changes, reads the phone back after each write (a write Google does not apply is retried after 5, 15, then 60 minutes), and restores the lock at most every 15 minutes if the phone was unlocked elsewhere.
-- A bonus given in the Family Link app is **left alone** (shown on the card, noted once in the journal): pc-home writes nothing to that phone until it is over.
-- The extra time goes on after midnight; if Google drops the bonus at the change of day, pc-home gives it again once for the time left.
+- Each write is confirmed by its own record in the day's list of changes at Google (the « locked » state read on the phone is not enough: a bedtime hides the real state). An unconfirmed write is retried after 5, 15, then 60 minutes; each write is noted in the journal (action, override id, cancellations, confirmation).
+- Every 15 minutes pc-home checks that list and writes again if something else holds the phone (unlocked or locked from the app, bonus given from the app, change of day).
+- Google does not always list pc-home's lock (seen during a bedtime): the lock is then taken as done when nothing contrary (bonus, unlock) is read, the card says so, and a missing lock alone is written again at most 3 times per blocked range. A check is also made right after midnight.
+- A bonus given from the Family Link app **with the dedicated parent account** counts as pc-home's own (it may be replaced or cancelled); use your main account in the app.
+- Turning off the daily limit, bedtime and school time in the Family Link app is still advised (fewer writes); **Réglages → Family Link** shows, under **pc-home décide**, the ones the last reading still shows.
 - **Réglages → Box → Application des plannings**: **Arrêtée** = nothing written to Google, **Simulation** = the journal says what would be written, **Active** = written.
-- The card shows **Family Link voulu** (locked, unlocked, bonus until HH:MM) and **Family Link lu** (the state read at Google, with its reason), screen time left and used, and any error.
+- The card shows **Family Link voulu** (locked, bonus until HH:MM) and **Family Link lu** (the state read at Google, with its reason), screen time left and used, and any error.
 
 There is no public Google API: the agent uses the web session of a **dedicated parent Google account** (create one and add it as a second parent in Family Link; never use your main account). The sign-in happens in a separate **login service** (the `familylink-auth` container of the HAFamilyLink project, run as its own stack on the server), which keeps the session; the agent reads it from there.
 
@@ -215,7 +215,7 @@ Good to know about the Switch: after each change sent to Nintendo, its Internet 
 | Red error under a console | Nintendo or PSN unreachable or session expired: nothing is sent to the console until it is back; the Wi-Fi still follows the profile. Reconnect the account in **Réglages → Switch** or **PS4** if asked. |
 | PlayStation shows **PSN à reconnecter** | Paste a new `npsso` in **Réglages → PS4**. |
 | Phone card shows **session Google expirée** | **Réglages → Family Link → Se connecter à Google**, sign in with the dedicated parent account, then **Actualiser**. |
-| Phone locks by itself inside its schedule | Daily limit, bedtime or school time still on in the Family Link app: turn them off (warning in **Réglages → Family Link**). |
-| Phone card shows **bonus posé dans l'appli Family Link** | A bonus was given in the Family Link app: pc-home leaves it until its end, then applies its own state. |
+| Phone locks by itself inside its schedule | Look in the journal for the last **écriture Family Link** line of the phone and its **confirmation**. Turning off bedtime, daily limit and school time in the Family Link app avoids it (warning in **Réglages → Family Link**). |
+| Phone card shows **bonus posé dans l'appli Family Link** | A bonus was given in the Family Link app: pc-home replaces it with its own state at its next check (15 min at most). |
 | Phone card shows **appareil Family Link introuvable** | The device was removed from Family Link or another one was chosen: pick it again in the phone's equipment. |
 | Extra time given but an app still offline | Restart the app; some apps reconnect slowly. |
