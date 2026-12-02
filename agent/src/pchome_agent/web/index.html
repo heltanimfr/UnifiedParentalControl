@@ -694,7 +694,7 @@ function stateBadge(x){
   }
   /* 0.23.7 : téléphone Family Link hors secours box : son Wi-Fi n'est jamais coupé, la pastille parle du temps d'écran */
   if(q&&q.platform==="familylink"&&q.wifi_always_open&&q.allowed){
-    const u=q.until?` jusqu'à ${dayOf(q.until)}${hhmm(q.until)}`:"";
+    const u=q.until?` jusqu'à ${dayOf(q.until*1000)}${tvTime(q.until)}`:"";   // q.until : epoch s (hhmm() prend une date ISO)
     return `<span class="state free" title="${esc(q.reason||"")}">Temps d'écran autorisé${q.by==="timer"?" (temps additionnel)":""}${u}</span>`;
   }
   const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
