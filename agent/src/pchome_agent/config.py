@@ -46,6 +46,9 @@ class Config:
     familylink_google_api_key: str | None = None  # FAMILYLINK_GOOGLE_API_KEY: public key of the Family Link web app
     fl_wifi_open_delay_s: int = 60              # FL_WIFI_OPEN_DELAY_S: Wi-Fi opened, Family Link bonus that much later
     fl_wifi_block_delay_s: int = 120            # FL_WIFI_BLOCK_DELAY_S: Family Link lock confirmed, Wi-Fi cut that much later
+    # FL_WIFI: familylink = a phone's Wi-Fi is never cut while Family Link is reliable (the box follows the
+    # planning only as a backstop); planning = the Wi-Fi follows the planning (0.23.2 sequence)
+    fl_wifi: str = "familylink"
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Config":
@@ -79,6 +82,7 @@ class Config:
             familylink_google_api_key=(e.get("FAMILYLINK_GOOGLE_API_KEY") or "").strip() or None,
             fl_wifi_open_delay_s=int(e.get("FL_WIFI_OPEN_DELAY_S", "60")),
             fl_wifi_block_delay_s=int(e.get("FL_WIFI_BLOCK_DELAY_S", "120")),
+            fl_wifi="planning" if (e.get("FL_WIFI") or "").strip().lower() == "planning" else "familylink",
         )
 
     def bbox_password(self) -> str:

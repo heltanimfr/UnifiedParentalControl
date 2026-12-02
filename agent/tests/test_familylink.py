@@ -509,9 +509,12 @@ def test_familylink_equipment(env):
         r.save_equipment(0, {**base, "name": "Other", "macs": [], "fl_child_id": KID, "fl_device_id": DEV})
     # the Wi-Fi follows the planning and the extra time as for any equipment; nothing written to Google
     # here: the phone runs a bonus posted by another parent (left alone, 0.23)
-    assert r.equipment_rule(PHONE_MAC)[0] is True                    # 17:45, closed: Wi-Fi kept for the lock (0.23.2)
+    assert r.equipment_rule(PHONE_MAC)[0] is True                    # 17:45, closed: Family Link first (0.23.6)
     clock["t"] += r._fl_block_s
-    assert r.equipment_rule(PHONE_MAC)[0] is False                   # then cut (planning 18:00-20:00)
+    assert r.equipment_rule(PHONE_MAC)[0] is True                    # the Wi-Fi is never cut while it is reliable
+    r._fl_mode = "planning"                                          # FL_WIFI=planning: the 0.23.2 sequence
+    assert r.equipment_rule(PHONE_MAC)[0] is False                   # cut (planning 18:00-20:00)
+    r._fl_mode = "familylink"
     r.familylink.read()
     r.equipment_add(st["id"], 30)
     assert r.equipment_rule(PHONE_MAC)[0] is True

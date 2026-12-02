@@ -1,11 +1,21 @@
 openapi: 3.0.3
 info:
   title: pc-home agent
-  version: 0.4.0
-  description: API de l'agent maison, lue par l'application Android. Aucune écriture sur la box ; seuls les noms d'usage sont écrits, dans l'agent.
+  version: 0.23.6
+  description: >-
+    API de l'agent maison (page web, scripts). Lecture de la box, plannings, équipements (temps additionnel,
+    planning), réglages des intégrations (Nintendo, PlayStation, Family Link). L'agent écrit sur la box et sur les
+    plateformes seulement quand le mode ENFORCE est « on ». Accès : jeton Bearer (APP_TOKEN) ou cookie de session
+    (connexion de la page) ; ouvert si ni l'un ni l'autre n'est configuré.
 security:
   - bearer: []
+  - session: []
 paths:
+  /:
+    get:
+      security: []
+      summary: Page web (index.html)
+      responses: {"200": {description: HTML}}
   /api/health:
     get:
       security: []
@@ -18,9 +28,43 @@ paths:
               schema:
                 type: object
                 properties:
+                  ok: {type: boolean}
                   last_ok_ts: {type: number, nullable: true, description: dernière lecture réussie (epoch s)}
                   last_error: {type: string, nullable: true}
                   bbox_latency_s: {type: number, nullable: true}
+                  box_writes: {type: boolean, description: l'agent écrit sur la box (ENFORCE=on)}
+                  enforcement: {$ref: "#/components/schemas/Enforcement"}
+        "503": {description: dernière lecture de la box trop ancienne (même corps)}
+  /api/session:
+    get:
+      security: []
+      summary: Connexion requise ? connecté ?
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  auth_required: {type: boolean}
+                  logged_in: {type: boolean}
+                  user: {type: string, nullable: true}
+  /api/login:
+    post:
+      security: []
+      summary: Ouvrir une session (cookie pchome_session)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {user: {type: string}, password: {type: string}}}}}}
+      responses:
+        "200": {description: connecté (Set-Cookie)}
+        "401": {description: identifiants refusés}
+        "404": {description: pas de connexion configurée (AUTH_PASSWORD)}
+        "429": {description: trop d'essais}
+  /api/logout:
+    post:
+      security: []
+      summary: Effacer le cookie de session du navigateur
+      responses: {"200": {description: OK}}
   /api/devices:
     get:
       summary: Appareils connus de la box
@@ -58,30 +102,110 @@ paths:
         "400": {description: MAC ou corps invalide, ou nom trop long}
         "401": {description: jeton manquant ou faux}
         "404": {description: appareil inconnu de l'agent}
+  /api/devices/{mac}/profile:
+    put:
+      summary: Affecter un planning à un appareil (null = « Pas d'internet » par défaut) ; pour un appareil d'équipement, c'est le planning de l'équipement
+      parameters: [{in: path, name: mac, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {profile_id: {type: integer, nullable: true}}}}}}
+      responses: {"200": {description: OK}, "400": {description: MAC ou corps invalide}, "404": {description: appareil ou planning inconnu}, "409": {description: appareil protégé}}
   /api/profiles:
     get:
-      summary: Profils, avec le nombre d'appareils affectés
+      summary: Plannings, avec le nombre d'appareils affectés
       responses: {"200": {description: "{profiles: [Profile]}"}}
     post:
-      summary: Créer un profil
+      summary: Créer un planning
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/ProfileIn"}}}}
-      responses: {"201": {description: profil créé}, "400": {description: invalide ou nom déjà pris}}
+      responses: {"201": {description: planning créé}, "400": {description: invalide ou nom déjà pris}}
   /api/profiles/{id}:
     put:
-      summary: Remplacer un profil (nom, toujours libre, plages)
+      summary: Remplacer un planning (nom, toujours libre, plages)
       parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/ProfileIn"}}}}
       responses: {"200": {description: OK}, "400": {description: invalide (Parents doit rester libre)}, "404": {description: inconnu}}
     delete:
-      summary: Supprimer un profil ; ses appareils deviennent non gérés
+      summary: Supprimer un planning ; ses appareils reviennent à « Pas d'internet »
       parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
-      responses: {"200": {description: OK}, "404": {description: inconnu}, "409": {description: Parents ne se supprime pas}}
-  /api/devices/{mac}/profile:
+      responses: {"200": {description: OK}, "404": {description: inconnu}, "409": {description: planning système, non supprimable}}
+  /api/equipment:
+    get:
+      summary: Équipements (plusieurs fiches réseau, une plateforme, un planning) avec leur état ; la page ouverte déclenche une relecture Family Link (au plus toutes les 2 min)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  equipment: {type: array, items: {$ref: "#/components/schemas/Equipment"}}
+                  extra_choices: {type: array, items: {type: integer}, description: "minutes proposées pour « +N »"}
+    post:
+      summary: Créer un équipement
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EquipmentIn"}}}}
+      responses: {"201": {description: équipement créé (même forme que dans la liste)}, "400": {description: invalide}}
+  /api/equipment/{id}:
     put:
-      summary: Affecter un profil à un appareil (null = non géré)
-      parameters: [{in: path, name: mac, required: true, schema: {type: string}}]
+      summary: Modifier un équipement (nom, fiches réseau, plateforme, planning) ; l'état de la plateforme est réécrit
+      parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/EquipmentIn"}}}}
+      responses: {"200": {description: OK}, "400": {description: invalide}, "404": {description: équipement inconnu}}
+    delete:
+      summary: Supprimer un équipement ; ses fiches reviennent à leur planning
+      parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
+      responses: {"200": {description: "{deleted: id}"}, "404": {description: équipement inconnu}}
+  /api/equipment/{id}/extra:
+    put:
+      summary: "« +N » : N minutes de plus (ajoutées au temps en cours, 24 h au plus)"
+      parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [minutes], properties: {minutes: {type: integer, description: une valeur de extra_choices}}}}}}
+      responses: {"200": {description: OK (équipement)}, "400": {description: minutes non proposées}, "404": {description: équipement inconnu}}
+  /api/equipment/{id}/cancel:
+    put:
+      summary: Revenir au planning (le temps additionnel s'arrête)
+      parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
+      responses: {"200": {description: OK (équipement)}, "404": {description: équipement inconnu}}
+  /api/equipment/{id}/profile:
+    put:
+      summary: Changer le planning de l'équipement
+      parameters: [{in: path, name: id, required: true, schema: {type: integer}}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {profile_id: {type: integer, nullable: true}}}}}}
-      responses: {"200": {description: OK}, "404": {description: appareil ou profil inconnu}, "409": {description: appareil protégé}}
+      responses: {"200": {description: OK (équipement)}, "400": {description: planning inconnu}, "404": {description: équipement inconnu}}
+  /api/nintendo:
+    get:
+      summary: État de la console Nintendo pilotée
+      responses: {"200": {description: "{configured, console, macs, ...} ; {configured: false} sans compte"}}
+  /api/nintendo/cancel-wait:
+    put:
+      summary: Ne plus attendre la console (la commande reste envoyée)
+      responses: {"200": {description: OK}, "404": {description: console Nintendo non configurée}}
+  /api/ps4:
+    get:
+      summary: État de la PlayStation 4 pilotée
+      responses: {"200": {description: "{configured, child, macs, ...} ; {configured: false} sans compte"}}
+  /api/ps4/cancel-wait:
+    put:
+      summary: Ne plus attendre une commande PSN
+      responses: {"200": {description: OK}, "404": {description: PS4 non configurée}}
+  /api/journal:
+    get:
+      summary: Journal des échanges de l'agent (écritures box, plateformes, réglages), le plus récent d'abord
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, default: 200, maximum: 1000}}
+        - {in: query, name: routine, schema: {type: string, enum: ["1"]}, description: "1 = avec les réécritures de routine de l'enforcer"}
+      responses: {"200": {description: "{journal: [{ts, source, level, message}]}"}, "400": {description: paramètre invalide}}
+  /api/actions:
+    get:
+      summary: Écritures de l'enforcer sur la box
+      parameters:
+        - {in: query, name: limit, schema: {type: integer, default: 50, maximum: 500}}
+        - {in: query, name: all, schema: {type: string, enum: ["1"]}, description: "1 = toutes, sans ne garder que les changements"}
+      responses: {"200": {description: "{enforcement, actions: [...]}"}}
+  /api/usage:
+    get:
+      summary: Temps de connexion par appareil restreint et « +N » accordés, sur une fenêtre glissante
+      parameters:
+        - {in: query, name: window, schema: {type: string, enum: ["12h", "24h", "48h", "168h"], default: "24h"}}
+      responses: {"200": {description: OK}, "400": {description: fenêtre inconnue}}
   /api/activity:
     get:
       summary: Consommation Wi-Fi par appareil
@@ -118,10 +242,88 @@ paths:
                         rx: {type: number}
                         total: {type: number}
         "400": {description: fenêtre inconnue}
+  /api/settings:
+    get:
+      summary: Réglages (box, ENFORCE, appareils protégés, Nintendo, PS4, Family Link) ; aucun secret en clair
+      responses: {"200": {description: OK}}
+  /api/settings/box:
+    put:
+      summary: Adresse de la box et mot de passe (vide = inchangé)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {ip: {type: string}, password: {type: string, nullable: true}}}}}}
+      responses: {"200": {description: "{settings}"}, "400": {description: invalide}, "502": {description: box injoignable ou refus}}
+  /api/settings/enforce:
+    put:
+      summary: Mode d'application des plannings
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {mode: {type: string, enum: [off, dry, "on"]}}}}}}
+      responses: {"200": {description: "{settings}"}, "400": {description: mode inconnu}}
+  /api/settings/protected:
+    put:
+      summary: Appareils protégés (toujours « Pas de restriction »)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {macs: {type: array, items: {type: string}}}}}}}
+      responses: {"200": {description: "{settings}"}, "400": {description: adresse MAC invalide}}
+  /api/settings/nintendo:
+    put:
+      summary: Choisir la console Nintendo pilotée (plusieurs consoles)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {device_id: {type: string, nullable: true}}}}}}
+      responses: {"200": {description: "{settings}"}, "400": {description: invalide}}
+    delete:
+      summary: Déconnecter le compte Nintendo
+      responses: {"200": {description: "{settings}"}}
+  /api/settings/nintendo/login:
+    post:
+      summary: Démarrer la connexion Nintendo (adresse de connexion à ouvrir)
+      responses: {"200": {description: "{settings, result: {login_url}}"}, "404": {description: module Nintendo absent}}
+  /api/settings/nintendo/login/finish:
+    post:
+      summary: Terminer la connexion Nintendo avec l'adresse de redirection collée
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {url: {type: string}}}}}}
+      responses: {"200": {description: "{settings, result: consoles}"}, "400": {description: adresse invalide}, "502": {description: refus Nintendo}}
+  /api/settings/ps4/connect:
+    put:
+      summary: Connecter PSN (code npsso) et lister les comptes enfants
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {npsso: {type: string}}}}}}
+      responses: {"200": {description: "{settings, result}"}, "400": {description: invalide}, "502": {description: refus Sony}}
+  /api/settings/ps4/select:
+    put:
+      summary: Choisir le compte enfant piloté
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {member_id: {type: string}}}}}}
+      responses: {"200": {description: "{settings}"}, "400": {description: invalide}}
+  /api/settings/ps4:
+    delete:
+      summary: Déconnecter PSN
+      responses: {"200": {description: "{settings}"}}
+  /api/settings/familylink:
+    put:
+      summary: Adresse du service de connexion Family Link, sa clé d'API (vide = inchangée) et l'email du compte parent (affichage)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {url: {type: string}, api_key: {type: string, nullable: true}, email: {type: string, nullable: true}}}}}}
+      responses: {"200": {description: "{settings}"}, "400": {description: invalide (nouvelle adresse sans nouvelle clé comprise)}}
+    delete:
+      summary: Effacer la clé du service Family Link
+      responses: {"200": {description: "{settings}"}}
+  /api/settings/familylink/login:
+    post:
+      summary: Ouvrir la connexion Google dans le service de connexion (rend l'adresse noVNC)
+      responses: {"200": {description: "{settings, result}"}, "400": {description: Family Link non configuré}, "403": {description: page ouverte sans mot de passe}, "502": {description: service injoignable}}
+  /api/settings/familylink/auth:
+    get:
+      summary: Avancement de la connexion Google commencée depuis la page
+      responses: {"200": {description: OK}, "400": {description: Family Link non configuré}}
+  /api/settings/familylink/refresh:
+    post:
+      summary: Lire Family Link maintenant (au plus toutes les 30 s)
+      responses: {"200": {description: "{settings, result: état, skipped}"}, "400": {description: Family Link non configuré}}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
+    session: {type: apiKey, in: cookie, name: pchome_session}
   schemas:
+    Enforcement:
+      type: object
+      properties:
+        mode: {type: string, enum: [off, dry, "on"]}
+        scheduler_ok: {type: boolean, nullable: true, description: planning de la box = « tout coupé »}
+        last_run: {type: number, nullable: true}
+        last_error: {type: string, nullable: true}
     ProfileIn:
       type: object
       required: [name]
@@ -132,6 +334,36 @@ components:
           type: array
           description: plages autorisées ; jour 0 = lundi ; fin exclue ; pas de passage de minuit
           items: {type: object, properties: {day: {type: integer, minimum: 0, maximum: 6}, start: {type: string, example: "15:00"}, end: {type: string, example: "16:00"}}}
+    EquipmentIn:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 30}
+        platform: {type: string, enum: [none, nintendo, ps4, familylink], default: none}
+        profile_id: {type: integer, nullable: true}
+        macs: {type: array, items: {type: string}, description: fiches réseau (appareils protégés refusés)}
+        fl_child_id: {type: string, description: identifiant Google de l'enfant (plateforme familylink)}
+        fl_device_id: {type: string, description: identifiant Google de l'appareil (plateforme familylink)}
+    Equipment:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        platform: {type: string, enum: [none, nintendo, ps4, familylink]}
+        platform_label: {type: string}
+        macs: {type: array, items: {type: string}}
+        profile_id: {type: integer}
+        profile_name: {type: string}
+        allowed: {type: boolean, description: temps additionnel en cours OU planning ouvert}
+        by: {type: string, enum: [timer, planning]}
+        until: {type: number, nullable: true, description: prochain changement (epoch s)}
+        timer_until: {type: number, nullable: true}
+        reason: {type: string}
+        platform_state: {type: string, nullable: true, description: dernier état écrit sur la plateforme}
+        platform_ts: {type: number, nullable: true}
+        wifi_always_open: {type: boolean, description: "PS4 ; téléphone Family Link en FL_WIFI=familylink hors secours (0.23.6)"}
+        familylink: {type: object, description: "{child_id, device_id} (plateforme familylink)"}
+        platform_view: {type: object, description: "état lu sur la plateforme, erreur éventuelle ; Family Link : sequence {kind: cut|bonus|relock, at} ou null, backstop (raison du secours box, ou null) (0.23.6)"}
     Device:
       type: object
       properties:
@@ -153,10 +385,16 @@ components:
         parental_status: {type: string}
         first_seen: {type: number}
         protected: {type: boolean}
-        profile_id: {type: integer, nullable: true}
-        profile_name: {type: string, nullable: true}
-        desired: {type: string, nullable: true, enum: [free, blocked], description: état voulu par le profil maintenant (non appliqué en 0.4) ; null = non géré}
+        profile_id: {type: integer}
+        profile_name: {type: string}
+        profile_default: {type: boolean, description: « Pas d'internet » par défaut, aucun choix fait}
+        desired: {type: string, enum: [free, blocked], description: état voulu maintenant (planning ou équipement)}
+        desired_by: {type: string, enum: [profile, equipment]}
+        desired_reason: {type: string, description: présent pour un équipement}
         desired_until: {type: string, nullable: true, description: prochain changement (ISO, heure locale)}
+        equipment: {type: integer, nullable: true, description: équipement de l'appareil}
+        platform: {type: string, nullable: true}
+        mac_filter: {type: string, nullable: true, enum: [allowed, denied], description: filtrage MAC Wi-Fi de la box (null si désactivé, illisible ou Ethernet)}
         eth_port: {type: integer, nullable: true}
         eth_speed: {type: integer, nullable: true}
         last_seen: {type: number}

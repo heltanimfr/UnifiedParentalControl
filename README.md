@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.23.5.
+Status: personal project, in daily use at home. Version 0.23.6.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -21,6 +21,8 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 - **Family Link** platform (read 0.22, **write 0.23.1**): a child's Android phone follows the same rule as any equipment, and **pc-home overrides whatever Family Link holds** (bedtime, daily limit, school time, locks and bonuses given from the app). Allowed (extra time running or schedule open) = a Family Link **bonus** up to the end of the allowed range (24 h at most, renewed), the locks cancelled; blocked = every bonus and unlock cancelled (any author), then **locked**. Each write is confirmed by its own record in the day's overrides (`GET timeLimit`), never by the « locked » state derived from the reading (a bedtime hides the phone's real state); every 15 min the day's overrides are checked and the state written again if something else holds the phone. An unconfirmed write is retried after 5, 15, then 60 min; each write is journaled (action, override id, cancellations, confirmation). Nothing is written with `ENFORCE=off` (`dry` journals what it would write). Wi-Fi and Family Link go in sequence (0.23.2): when allowed, the Wi-Fi opens first and the bonus follows `FL_WIFI_OPEN_DELAY_S` (60 s) later; when blocked, the lock goes first and the Wi-Fi is cut `FL_WIFI_BLOCK_DELAY_S` (120 s) after its confirmation (or after the start of the blocked range if the lock fails), so the phone is online to receive it. The card shows the wanted and the read state (locked or not and why, bonus until HH:MM, screen time). Google is reached with the web session of a dedicated parent Google account kept by a separate login service (the `familylink-auth` container of [HAFamilyLink](https://github.com/noiwid/HAFamilyLink), MIT; our own small client follows its API notes); the only Google POSTs are `timeLimitOverrides:batchCreate` and `timeLimitOverride/{id}?$httpMethod=DELETE` (explicit allow list). The phone's Wi-Fi follows its profile and extra time. Set `FAMILYLINK_URL` / `FAMILYLINK_API_KEY` (or Settings → Family Link) and `FAMILYLINK_GOOGLE_API_KEY`; the phone's MAC(s) are matched to the Family Link device by hand.
 - The page reloads itself when the agent version changes (0.23.3, `X-Pchome-Version` header), except while a settings form is open, so a tab left open across an upgrade does not keep the old page code.
 - An equipment blocked while its Internet access stays open (PS4 always, a phone while it receives the lock) shows « Play blocked » / « Phone locked » instead of « Internet allowed »; the PS4 card reads « box: never cut » (0.23.5).
+- **Family Link first** (0.23.6, `FL_WIFI=familylink`, default): a phone's Wi-Fi is never cut, so Google always reaches it; the box cuts it by its schedule only as a backstop while Family Link is not reliable (not configured, session expired, refused or failed reading, lock unconfirmed for 15 min). The Wi-Fi view lists every equipment with a Wi-Fi network device first, always with its controls, connected or not.
+- Family Link, 0.23.6: changing an equipment's schedule while its Family Link state already holds (same end of bonus, or still blocked) writes nothing to Google; the card shows the new state right after a write (the reading is repeated at once); cancelled override ids, the « lock not listed » mode and the Wi-Fi / Family Link sequence phases are kept in the database, so a restart neither writes again nor waits again; a lock written again while the phone's Wi-Fi is cut reopens the Wi-Fi first (lock 60 s later, Wi-Fi cut 120 s after its confirmation), so a phone without mobile data gets it, and the cap of 3 rewrites of a missing lock is per day; the card says « Family Link chez Google » (the state Google holds) instead of « lu »; the Wi-Fi cut and the bonus after the Wi-Fi start at their deadline instead of at the next 30 s round; `api/openapi.yaml` brought up to date.
 - Platform writes only on state changes, "blocked" re-asserted when the platform reads otherwise; when a platform is down or its state unknown, nothing is written to it, the Wi-Fi still follows the profile and the error shows on the card.
 - **French / English** page: flag at the top right, language detected from the browser and remembered.
 - **Usage view**: connection time per device (half a day to one week), Wi-Fi traffic when available (about 24 h), real play time and extra time granted per equipment.
@@ -47,7 +49,7 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 |---|---|
 | `agent/` | Python agent: box client, collector, enforcer, console controls, SQLite store, HTTP API, single-page UI (`src/pchome_agent/web/index.html`), tests |
 | `deploy/dockge/` | Docker Compose stack (`compose.yaml`) and its `.env.example`, for [Dockge](https://github.com/louislam/dockge) or plain `docker compose` |
-| `api/openapi.yaml` | Early API contract (out of date, see Limitations) |
+| `api/openapi.yaml` | API contract (routes of `api.py`, 0.23.6) |
 | `docs/` | User guide, screenshots, demo server |
 | `android/` | Placeholder for a future Android app |
 | `.env.example`, `run-local.sh` | Run the agent from a workstation without Docker |
@@ -57,9 +59,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.23.5 .
+docker build -t pchome-agent:0.23.6 .
 # if you build on another machine:
-docker save pchome-agent:0.23.5 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.23.6 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:
@@ -89,7 +91,8 @@ Values in `.env` are **starting values**. The box, enforcement mode, protected d
 | `NINTENDO_MAC`, `NINTENDO_DEVICE_ID` | Console MAC(s), only used once to create the Switch equipment at the first start of 0.21 (then edited in Settings → Equipment); device id only if the account has several consoles |
 | `PS4_MAC`, `PS4_UNLOCK_MIN` | Console MAC(s), same as `NINTENDO_MAC`; daily limit when the PS4 is allowed (minutes, default 240). The Sony account is linked in Settings → PS4 |
 | `FAMILYLINK_URL`, `FAMILYLINK_API_KEY` | Family Link login service (e.g. `http://<server>:8099`) and its API key (secret); also set in Settings → Family Link, where the key is never shown again. The key stays on the server: « Sign in to Google » makes the agent call the service's `/api/auth/start`, the page only opens its noVNC screen (port 6080, always `http://` on the service's host: a service put behind https still gets an http noVNC link). Starting the sign-in is refused while the page is open without `AUTH_PASSWORD` or `APP_TOKEN` |
-| `FL_WIFI_OPEN_DELAY_S`, `FL_WIFI_BLOCK_DELAY_S` | Family Link phone: seconds between opening the Wi-Fi and the bonus (60), and between the confirmed lock and cutting the Wi-Fi (120) |
+| `FL_WIFI` | `familylink` (default): a Family Link phone's Wi-Fi is never cut, the box follows the schedule only as a backstop when Family Link is not reliable; `planning`: the Wi-Fi follows the schedule (0.23.2 sequence) |
+| `FL_WIFI_OPEN_DELAY_S`, `FL_WIFI_BLOCK_DELAY_S` | Family Link phone, sequence mode or backstop: seconds between opening the Wi-Fi and the bonus (60), and between the confirmed lock and cutting the Wi-Fi (120) |
 | `FAMILYLINK_GOOGLE_API_KEY` | Public key of the Family Link web app, sent by every browser as the `X-Goog-Api-Key` header of the calls to `kidsmanagement-pa.clients6.google.com` (see the browser's developer tools on familylink.google.com, or HAFamilyLink's `client/api.py`). Not stored in this repository; empty = Family Link reading disabled |
 | `PCHOME_PORT` | Page port (default 8091) |
 | `PUID`, `PGID` | Owner of the `data/` folder |
@@ -135,5 +138,4 @@ Box responses used by the tests are real captures, anonymised (MACs, names, addr
 - Throughput figures from the box are not calibrated, and the box occasionally reports outliers.
 - Per-device throughput is not available for Ethernet devices behind a switch.
 - The Nintendo and Sony integrations rely on unofficial APIs and may break when the vendors change them.
-- `api/openapi.yaml` describes an early version of the API and does not cover all current routes.
 - Tested only with a Bbox (local API `https://mabbox.bytel.fr/api/v1`).

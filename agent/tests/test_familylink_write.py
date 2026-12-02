@@ -142,6 +142,7 @@ def w(monkeypatch):
     r.enforcer.mode = "on"
     r._fl_verify_s = (0, 0)
     r._fl_open_s = r._fl_block_s = 0                               # sequence tested apart (0.23.2)
+    r._fl_mode = "planning"                                        # FL_WIFI=familylink tested apart (0.23.6)
     r.update_familylink("http://svc:8099", KEY, "")
     man.read()
     pid = store.save_profile(Profile(0, "Soir", False, tuple(Window(d, 18 * 60, 20 * 60) for d in range(7))))
@@ -613,12 +614,12 @@ def test_rules_still_on_in_family_link_are_reported(w):
 
 def test_google_calls_per_write_and_per_check(w):
     g0, p0 = len(w.http.gets()), len(w.http.posts)
-    w.r.sync_platforms()                         # lock: 1 GET list + 1 POST + 1 GET list (confirmation)
-    assert (len(w.http.posts) - p0, len(w.http.gets()) - g0) == (1, 2)
+    w.r.sync_platforms()          # lock: 1 GET list + 1 POST + 1 GET list (confirmation) + 1 GET per child (reading)
+    assert (len(w.http.posts) - p0, len(w.http.gets()) - g0) == (1, 3)
     g0 = len(w.http.gets())
     w.r.equipment_add(w.eid, 30)
-    w.r.sync_platforms()                         # bonus: GET + POST + DELETE of the lock + GET
-    assert (len(w.http.posts) - p0, len(w.http.gets()) - g0) == (3, 2)
+    w.r.sync_platforms()          # bonus: GET + POST + DELETE of the lock + GET + reading
+    assert (len(w.http.posts) - p0, len(w.http.gets()) - g0) == (3, 3)
     g0 = len(w.http.gets("/timeLimit?"))
     w.tick(15)
     w.r.sync_platforms()                         # check: 1 GET list, nothing to write
@@ -654,10 +655,11 @@ def test_blocked_lock_first_then_wifi_cut_after_its_delay(w):
     w.clock["t"] += 1
     assert cut_planned(w) is True and w.pv()["sequence"] is None
     assert "Phone : Wi-Fi coupé après le verrouillage Family Link" in w.events()
-    w.http.recs.append(w.http.rec(3, by=OTHER))                    # re-asserted later: the Wi-Fi stays cut
+    w.http.recs.append(w.http.rec(3, by=OTHER))                    # re-asserted later: Wi-Fi opened first
     w.tick(15)
+    n = len(w.http.posts)
     w.r.sync_platforms()
-    assert w.bodies()[-1] == (CREATE, lock_body(1)) and cut_planned(w) is True
+    assert len(w.http.posts) == n and cut_planned(w) is False      # relock (0.23.6): see the tests below
 
 
 def test_allowed_wifi_first_then_bonus_after_its_delay(w):
@@ -734,3 +736,452 @@ def test_other_equipment_are_not_delayed(w):
     seq(w)
     w.r.save_equipment(w.eid, {"name": "Phone", "platform": "none", "profile_id": w.pid, "macs": [PHONE_MAC]})
     assert cut_planned(w) is True and w.r.equipment_until(PHONE_MAC) == T0.replace(hour=18).timestamp()
+
+
+# -- 0.23.6: no useless write, fresh card, restarts, deadlines -----------------------------------------
+def test_planning_change_that_keeps_the_wanted_end_writes_nothing(w):
+    w.r.equipment_add(w.eid, 30)
+    w.r.sync_platforms()
+    state, n = w.eq()["platform_state"], len(w.http.posts)
+    assert state.startswith("bonus@")
+    cut = w.store.save_profile(Profile(0, "Coupe", False, ()))
+    w.r.set_equipment_profile(w.eid, cut)                          # the timer still decides: same end
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n and w.eq()["platform_state"] == state
+    free = w.store.save_profile(Profile(0, "Libre", True, ()))
+    w.r.equipment_cancel(w.eid)                                    # back to the planning (closed)
+    w.r.set_equipment_profile(w.eid, free)                         # planning open all day: the state changes
+    w.r.sync_platforms()
+    assert len(w.http.posts) > n and not w.http.phone_locked()
+
+
+def test_planning_change_keeps_a_lock_in_place(w):
+    w.r.sync_platforms()
+    n = len(w.http.posts)
+    w.r.set_equipment_profile(w.eid, w.store.save_profile(Profile(0, "Coupe", False, ())))
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n and w.eq()["platform_state"] == "blocked"
+
+
+def test_bonus_in_place_that_covers_the_range_is_not_rewritten(w):
+    now = T0.timestamp()
+    eq = {"platform_state": f"bonus@{int(now + 20 * 3600)}"}
+    d = lambda until: rt.Decision(True, "planning", until, "x")
+    want, held, _ = w.r._fl_want(d(now + 20 * 3600 + M - 1), eq, now)      # range ends under 24 h, bonus runs to it
+    assert held and want == f"bonus@{int(now + 20 * 3600 + M - 1)}"
+    assert not w.r._fl_want(d(now + 20 * 3600 + M + 60), eq, now)[1]       # bonus ends before the range: rewritten
+
+
+def test_card_shows_the_new_state_right_after_a_write(w):
+    assert w.pv()["read"] == "allowed"
+    w.r.sync_platforms()                                           # lock, no tick
+    assert w.pv()["read"] == "blocked"
+    w.r.equipment_add(w.eid, 30)
+    w.r.sync_platforms()
+    assert w.pv()["read"] == "allowed" and w.pv()["bonus_until"]
+
+
+def restart(w):
+    """A new Runtime on the same base (what a restart gives), same settings as the fixture."""
+    r = Runtime(Config.from_env(FLENV), w.store, FakeClient(), Ctx(), FakeEnforcer(), FakeNintendo(), None, w.man)
+    r.enforcer.mode = "on"
+    r._fl_verify_s = (0, 0)
+    r._fl_open_s, r._fl_block_s = w.r._fl_open_s, w.r._fl_block_s
+    r._fl_mode = w.r._fl_mode
+    return r
+
+
+def test_cancelled_ids_and_unlisted_mode_survive_a_restart(w):
+    w.http.hidden = {1}
+    w.r.sync_platforms()                                           # lock not listed: accepted
+    assert w.r._fl_unlisted == {w.eid: True}
+    assert restart(w)._fl_unlisted == {w.eid: True}
+    w.r.equipment_add(w.eid, 30)
+    w.r.sync_platforms()                                           # bonus, our lock cancelled
+    w.http.sticky.add(w.http.recs[-1][0])                          # Google keeps listing it once cancelled
+    w.r.equipment_cancel(w.eid)
+    w.r.sync_platforms()
+    assert w.r._fl_dead and restart(w)._fl_dead == w.r._fl_dead
+
+
+def test_a_restart_does_not_write_again_for_a_cancelled_id_still_listed(w):
+    w.r.equipment_add(w.eid, 30)
+    w.r.sync_platforms()
+    w.http.sticky.add(w.http.recs[-1][0])
+    w.r.equipment_cancel(w.eid)
+    w.r.sync_platforms()                                           # bonus cancelled (still listed, running), lock
+    n = len(w.http.posts)
+    w.r = restart(w)
+    w.tick(16)                                                     # the 15 min check, bonus still « running »
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n
+
+
+def test_planning_change_during_a_plus_n_then_lock_at_its_end(w):
+    w.r.equipment_add(w.eid, 30)
+    w.r.sync_platforms()
+    n = len(w.http.posts)
+    w.r.set_equipment_profile(w.eid, w.store.save_profile(Profile(0, "Coupe", False, ())))
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n and not w.http.phone_locked()
+    w.tick(31)                                                     # the +30 is over
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+
+
+def test_shortened_range_writes_nothing_then_locks_at_its_end(w):
+    w.at(18, 0)
+    w.r.sync_platforms()
+    n = len(w.http.posts)
+    short = w.store.save_profile(Profile(0, "Court", False, tuple(Window(d, 18 * 60, 19 * 60) for d in range(7))))
+    w.r.set_equipment_profile(w.eid, short)
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n and not w.http.phone_locked()
+    w.at(19, 0)
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+
+
+def test_invalid_stored_state_is_ignored_and_stale_keys_purged(w):
+    good = {"n": 1, "allowed": False, "since": 1.0, "confirmed": None, "done": False, "logged": False}
+    w.store.set_settings({rt.FL_PHASE_KEY: json.dumps({str(w.eid): {**good, "n": None}, "9": {**good, "since": "x"},
+                                                       "8": good, "x": good}),
+                          rt.FL_UNLISTED_KEY: json.dumps({"8": True}), rt.FL_DEAD_KEY: json.dumps({"a": "b", "c": True})})
+    r = restart(w)                                                 # no crash; nothing kept (8 is not a phone)
+    assert r._fl_ph == {} and r._fl_unlisted == {} and r._fl_dead == {} and r._fl_ph_n == 0
+    w.store.set_settings({rt.FL_PHASE_KEY: json.dumps({str(w.eid): good})})
+    assert restart(w)._fl_ph == {w.eid: {**good, "relock": None}} and restart(w)._fl_ph_n == 1   # 0.23.6 field
+
+
+def test_new_equipment_does_not_inherit_a_phase_of_a_reused_id(w):
+    w.r.delete_equipment(w.eid)
+    nid = w.eid                                                    # reused by the new equipment
+    w.r._fl_ph[nid] = {"n": 5, "allowed": False, "since": 1.0, "confirmed": None, "done": False, "logged": False}
+    w.r._fl_unlisted[nid] = True                                   # left by a thread that read the old one
+    new = w.r.save_equipment(0, {"name": "Phone", "platform": "familylink", "profile_id": w.pid, "macs": [PHONE_MAC],
+                                 "fl_child_id": KID, "fl_device_id": DEV})["id"]
+    assert new == nid and new not in w.r._fl_unlisted
+    assert w.r._fl_ph[new]["since"] != 1.0 and w.r._fl_ph[new]["n"] != 5      # a fresh phase
+
+
+def test_sync_round_that_goes_past_the_deadline_pokes_the_enforcer(w):
+    seq(w)
+    w.r.sync_platforms()                                           # lock confirmed, Wi-Fi cut due at +120 s
+    w.clock["t"] += 100
+    pokes = []
+
+    class Wake:
+        def clear(self): pass
+        def wait(self, t): w.r._stop.set()
+
+    def slow_round():
+        w.clock["t"] += 30                                         # a slow write: the deadline falls inside
+    w.r._wake, w.r.enforcer.poke, w.r.sync_platforms = Wake(), lambda: pokes.append(1), slow_round
+    w.r.run_sync()
+    assert pokes == [1]
+
+
+def test_sequence_wait_survives_a_restart(w):
+    seq(w)
+    w.r.sync_platforms()
+    w.r.equipment_add(w.eid, 30)                                   # Wi-Fi open now, bonus in 60 s
+    w.r.sync_platforms()
+    n = len(w.http.posts)
+    w.clock["t"] += 30
+    w.r = restart(w)                                               # restart in the middle of the wait
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n                                  # still waiting
+    w.clock["t"] += 30                                             # 60 s after the start of the phase
+    w.r.sync_platforms()
+    assert len(w.http.posts) > n and not w.http.phone_locked()
+
+
+def test_sync_thread_wakes_at_the_sequence_deadline(w):
+    seq(w)
+    pokes, waits = [], []
+
+    class Wake:
+        def clear(self): pass
+        def set(self): pass
+
+        def wait(self, t):
+            waits.append(t)
+            w.clock["t"] += t
+            w.r._stop.set()
+    w.r._wake, w.r.enforcer.poke = Wake(), lambda: pokes.append(1)
+    w.r.run_sync()                                                 # lock written, Wi-Fi cut due in 120 s
+    assert w.r._fl_deadline(w.clock["t"]) == T0.timestamp() + 120
+    assert waits == [rt.SYNC_S]
+    pokes.clear()                                                  # (the write itself poked the enforcer)
+    w.clock["t"] = T0.timestamp() + 100
+    w.r._stop.clear()
+    w.r.run_sync()
+    assert waits[-1] == pytest.approx(20.2) and pokes == [1]       # woken at the deadline, enforcer poked
+
+
+# -- relock of a Wi-Fi-only phone (0.23.6, case of 2026-12-02) ----------------------------------
+def locked_and_cut(w):
+    """Blocked, lock confirmed, Wi-Fi cut: the steady state of a long « no Internet » planning."""
+    seq(w)
+    w.r.sync_platforms()
+    w.clock["t"] += 120
+    assert cut_planned(w) is True and w.http.phone_locked()
+
+
+def test_lock_gone_at_google_opens_the_wifi_then_locks_then_cuts(w):
+    locked_and_cut(w)
+    w.http.recs.clear()                                            # our lock no longer listed (2026-12-02 08:00)
+    w.tick(15)
+    n = len(w.http.posts)
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n                                  # nothing written while the phone is offline
+    assert cut_planned(w) is False                                 # Wi-Fi opened again
+    assert any("Wi-Fi rouvert pour reposer le verrouillage Family Link (verrouillage pc-home absent)" in e
+               for e in w.events())
+    t1 = w.clock["t"]
+    assert w.pv()["sequence"] == {"kind": "relock", "at": t1 + 60}
+    assert w.r._fl_deadline(t1) == t1 + 60                          # the sync thread wakes for the lock
+    w.clock["t"] += 59
+    w.man.read()
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n                                  # the phone reconnects first
+    w.clock["t"] += 1
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+    assert any("ré-application Family Link (verrouillage pc-home absent) : verrouillé" in e for e in w.events())
+    t2 = w.clock["t"]
+    assert w.pv()["sequence"] == {"kind": "cut", "at": t2 + 120}
+    w.clock["t"] += 119
+    assert cut_planned(w) is False
+    w.clock["t"] += 1
+    assert cut_planned(w) is True                                  # cut again 120 s after the confirmation
+    w.tick(15)
+    n = len(w.http.posts)
+    w.r.sync_platforms()                                           # lock listed: nothing more
+    assert len(w.http.posts) == n and cut_planned(w) is True
+
+
+def test_relock_that_is_not_confirmed_still_cuts_the_wifi(w):
+    locked_and_cut(w)
+    w.http.recs.clear()
+    w.tick(15)
+    w.r.sync_platforms()
+    w.http.post_status = 403
+    w.clock["t"] += 60
+    w.r.sync_platforms()
+    assert cut_planned(w) is False
+    w.clock["t"] += 120
+    assert cut_planned(w) is True                                  # the network planning stays guaranteed
+    assert "Phone : Wi-Fi coupé sans confirmation du verrouillage Family Link (délai écoulé)" in w.events()
+
+
+def test_relock_wait_survives_a_restart(w):
+    locked_and_cut(w)
+    w.http.recs.clear()
+    w.tick(15)
+    w.r.sync_platforms()
+    n = len(w.http.posts)
+    w.clock["t"] += 30
+    w.r = restart(w)                                               # restart during the wait
+    assert cut_planned(w) is False
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n
+    w.clock["t"] += 30
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+
+
+def test_allowed_during_the_relock_wait_drops_it(w):
+    locked_and_cut(w)
+    w.http.recs.clear()
+    w.tick(15)
+    w.r.sync_platforms()
+    w.r.equipment_add(w.eid, 30)                                   # « +30 » before the lock is written
+    w.clock["t"] += 60
+    w.r.sync_platforms()
+    assert lock_body(1) not in [b for _, b in w.bodies()[-2:]]     # a bonus, no lock
+    assert cut_planned(w) is False and not w.http.phone_locked()
+
+
+def test_lock_cap_is_reset_on_a_new_day(w):
+    locked_and_cut(w)
+    w.r._fl_locks[w.eid] = rt.FL_LOCK_MAX                          # capped during the day (I2)
+    w.http.recs.clear()
+    w.tick(15)
+    n = len(w.http.posts)
+    w.r.sync_platforms()
+    assert len(w.http.posts) == n and cut_planned(w) is True       # capped: nothing, Wi-Fi stays cut
+    w.clock["t"] = T0.replace(day=29, hour=0, minute=1).timestamp()
+    w.man.read()
+    w.r.sync_platforms()
+    assert cut_planned(w) is False                                 # new day: Wi-Fi opened, lock follows
+    w.clock["t"] += 60
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+
+
+def test_failed_relock_is_tried_again_with_the_wifi_open(w):
+    locked_and_cut(w)
+    w.http.recs.clear()
+    w.tick(15)
+    w.r.sync_platforms()                                           # Wi-Fi opened
+    w.http.post_status = 403
+    w.clock["t"] += 60
+    w.r.sync_platforms()                                           # lock refused
+    w.clock["t"] += 120
+    assert cut_planned(w) is True                                  # cut without confirmation
+    w.http.post_status = 200
+    w.clock["t"] += rt.RETRY_STEPS_S[0]
+    w.man.read()
+    n = len(w.http.posts)
+    w.r.sync_platforms()                                           # retry: Wi-Fi first, not a lock offline
+    assert len(w.http.posts) == n and cut_planned(w) is False
+    w.clock["t"] += 60
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+    w.clock["t"] += 120
+    assert cut_planned(w) is True
+
+
+def test_wifi_reopening_is_capped_per_day(w):
+    locked_and_cut(w)
+    for i in range(rt.FL_REOPEN_MAX + 1):
+        w.http.recs.append(w.http.rec(3, by=OTHER))                # unlock given from the app, again and again
+        w.tick(15)
+        n = len(w.http.posts)
+        w.r.sync_platforms()
+        if i < rt.FL_REOPEN_MAX:
+            assert len(w.http.posts) == n and cut_planned(w) is False
+            w.clock["t"] += 60
+            w.r.sync_platforms()
+            w.clock["t"] += 120
+        else:                                                      # capped: written at once, Wi-Fi stays cut
+            assert w.bodies()[-1] == (CREATE, lock_body(1)) and cut_planned(w) is True
+
+
+# -- FL_WIFI=familylink: Family Link first, the box as a backstop (0.23.6) -----------------------
+def fl_first(w):
+    w.r._fl_open_s, w.r._fl_block_s = 60, 120
+    w.r._fl_ph.clear()
+    w.r._fl_mode = "familylink"
+
+
+def test_default_mode_is_family_link_first():
+    assert Config.from_env(FLENV).fl_wifi == "familylink"
+    assert Config.from_env({**FLENV, "FL_WIFI": "planning"}).fl_wifi == "planning"
+    assert Config.from_env({**FLENV, "FL_WIFI": "nonsense"}).fl_wifi == "familylink"
+
+
+def test_blocked_phone_keeps_its_wifi_and_is_locked_at_once(w):
+    fl_first(w)
+    w.r.sync_platforms()
+    assert w.bodies() == [(CREATE, lock_body(1))] and w.http.phone_locked()
+    for _ in range(3):
+        assert cut_planned(w) is False
+        w.clock["t"] += 120
+    st = next(e for e in w.r.equipment_status() if e["id"] == w.eid)
+    assert st["wifi_always_open"] and st["platform_view"]["sequence"] is None
+    assert st["platform_view"]["backstop"] is None
+    assert "Wi-Fi jamais coupé, Family Link pilote le téléphone" in w.r.equipment_rule(PHONE_MAC)[1]
+    assert w.r.equipment_until(PHONE_MAC) is None or w.r.equipment_until(PHONE_MAC) > w.clock["t"] + 3600
+
+
+def test_allowed_phone_gets_its_bonus_at_once(w):
+    fl_first(w)
+    w.r.sync_platforms()
+    w.r.equipment_add(w.eid, 30)
+    w.r.sync_platforms()                                           # no 60 s wait: the phone is online
+    assert w.bodies()[-2][1] == bonus_body(1800 + M) and not w.http.phone_locked()
+    assert cut_planned(w) is False
+
+
+def test_lock_gone_at_google_is_written_again_at_once(w):
+    fl_first(w)
+    w.r.sync_platforms()
+    w.http.recs.clear()                                            # case of 2026-12-02 08:00
+    w.tick(15)
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+    assert cut_planned(w) is False
+    assert not any("Wi-Fi rouvert" in e for e in w.events())
+
+
+def test_box_backstop_when_the_session_expires_then_family_link_again(w):
+    fl_first(w)
+    w.r.sync_platforms()
+    assert cut_planned(w) is False
+    w.http.post_status = 401                                       # session ended by Google
+    w.http.recs.clear()
+    w.tick(15)
+    w.r.sync_platforms()
+    assert w.man.status()["state"] == "expired"
+    assert cut_planned(w) is True                                  # the box cuts by the planning
+    assert any("secours box : le Wi-Fi suit le planning (Family Link indisponible" in e for e in w.events())
+    st = next(e for e in w.r.equipment_status() if e["id"] == w.eid)
+    assert not st["wifi_always_open"] and st["platform_view"]["backstop"]
+    w.man.status = lambda: {"state": "ok"}                         # not used by the rule: health comes from device()
+    w.r.familylink_view = lambda eq: {"configured": True, "healthy": True}
+    assert cut_planned(w) is False                                 # reliable again: Wi-Fi open
+    assert "Phone : Family Link de nouveau fiable : Wi-Fi jamais coupé" in w.events()
+
+
+def test_box_backstop_when_the_lock_stays_unconfirmed(w):
+    fl_first(w)
+    tries = []
+    write = w.r._write_fl
+    w.r._write_fl = lambda *a, **k: tries.append(1)                # the lock never lands (state stays unknown)
+    w.r.sync_platforms()
+    assert tries and cut_planned(w) is False                       # Family Link may still make it
+    for _ in range(2):                                             # readings every 5 min, still healthy
+        w.tick(5)
+        assert cut_planned(w) is False
+    w.clock["t"] += rt.FL_BACKSTOP_S - 10 * 60 - 1
+    w.man.read()
+    assert cut_planned(w) is False
+    w.clock["t"] += 1
+    assert cut_planned(w) is True                                  # 15 min unconfirmed: the box cuts
+    assert any("verrouillage Family Link non confirmé depuis 15 min" in e for e in w.events())
+    w.r._write_fl = write
+    w.r._fail.clear()
+    w.r.sync_platforms()                                           # Wi-Fi cut: Wi-Fi first (relock), then the lock
+    w.clock["t"] += 60
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+    assert cut_planned(w) is False                                 # confirmed: Family Link first again
+
+
+def test_box_backstop_when_google_refuses(w):
+    fl_first(w)
+    w.http.post_status = 403                                       # refused: Family Link marked unavailable
+    w.r.sync_platforms()
+    assert cut_planned(w) is False                                 # backstop = the 0.23.2 sequence: 120 s for a lock
+    w.clock["t"] += 120
+    assert cut_planned(w) is True
+
+
+def test_box_backstop_when_the_lock_is_missing_and_rewrites_are_used_up(w):
+    fl_first(w)
+    w.r.sync_platforms()
+    assert cut_planned(w) is False                                 # the enforcer runs every round
+    w.r._fl_locks[w.eid] = rt.FL_LOCK_MAX                          # 3 rewrites of the day used (I2)
+    w.http.recs.clear()                                            # the lock is gone again
+    w.tick(15)
+    w.r.sync_platforms()
+    assert cut_planned(w) is True                                  # nobody holds the phone: the box does
+    assert any("verrouillage Family Link absent, réécritures du jour épuisées" in e for e in w.events())
+    w.clock["t"] = T0.replace(day=29, hour=0, minute=1).timestamp()
+    w.man.read()
+    w.r.sync_platforms()                                           # new day: Wi-Fi first (relock), then the lock
+    w.clock["t"] += 60
+    w.r.sync_platforms()
+    assert w.bodies()[-1] == (CREATE, lock_body(1)) and w.http.phone_locked()
+    assert cut_planned(w) is False
+
+
+def test_no_backstop_before_the_first_reading(w):
+    fl_first(w)
+    w.r.sync_platforms()
+    w.man.state = "never"                                          # a start: nothing read yet
+    w.man.last_ok_ts = 0
+    assert cut_planned(w) is False
+    assert not any("secours box" in e for e in w.events())

@@ -49,9 +49,19 @@ FL_BONUS_TOL_S = 180          # bonus read back: end within 3 min of the end ask
 FL_BONUS_MAX_S = 24 * 3600    # a bonus lasts 24 h at most (open-ended range: renewed)
 FL_RENEW_S = 3600             # open-ended range: a new 24 h bonus when ours ends within 1 h
 FL_MARGIN_S = 120             # bonus 2 min past the end of the range (the next state replaces it)
-FL_LOCK_MAX = 3               # locks written per blocked range when only « pc-home lock missing » (I2)
+FL_LOCK_MAX = 3               # locks written per blocked range and per day when only « pc-home lock missing » (I2)
+FL_REOPEN_MAX = 4             # Wi-Fi opened again per day to write a lock again (relock, 0.23.6)
+FL_RETRY_WHY = "nouvel essai"  # relock of a lock tried again after a refused or unconfirmed write
 FL_DAY_S = 30                 # a check forced this long after midnight (I3)
+FL_BACKSTOP_S = 900           # FL_WIFI=familylink: a lock unconfirmed this long puts the box back as a backstop
 FL_OWN_KEY = "familylink_own_overrides"   # overrides pc-home created: {device id: [[id, code, ts, end]]}
+# Kept across restarts (a restart must neither write again nor wait again for a sequence):
+FL_DEAD_KEY = "familylink_dead_overrides"     # {override id: cancelled ts}
+FL_UNLISTED_KEY = "familylink_unlisted_locks" # {equipment id: true}
+FL_PHASE_KEY = "familylink_phases"            # {equipment id: phase}
+FL_PHASE_TYPES = {"n": (int,), "allowed": (bool,), "since": (int, float), "confirmed": (int, float, type(None)),
+                  "done": (bool,), "logged": (bool,), "relock": (str, type(None))}
+FL_DEAD_KEEP_S = 2 * 86400                    # cancelled ids are remembered 2 days
 
 
 def _ceil_quarter(minutes: float) -> int:
@@ -100,16 +110,38 @@ class Runtime:
         self._gen: dict[int, int] = {}
         self._refresh_ts = 0.0                            # last fresh PSN reading asked by the sync
         self._fl_check: dict[int, float] = {}             # Family Link: last check of the day's overrides
-        self._fl_dead: dict[str, float] = {}              # override ids cancelled (200 or 404) -> when (I4)
-        self._fl_unlisted: dict[int, bool] = {}           # lock accepted though Google does not list it (I2)
-        self._fl_locks: dict[int, int] = {}               # locks written in the current blocked range (I2)
+        fl_eq = {e["id"] for e in store.equipments() if e["platform"] == "familylink"}   # others: stale keys
+        # override ids cancelled (200 or 404) -> when (I4)
+        self._fl_dead: dict[str, float] = {k: v for k, v in self._fl_load(FL_DEAD_KEY).items()
+                                           if isinstance(v, (int, float)) and not isinstance(v, bool)
+                                           and v > time.time() - FL_DEAD_KEEP_S}
+        # lock accepted though Google does not list it (I2)
+        self._fl_unlisted: dict[int, bool] = {int(k): True for k in self._fl_load(FL_UNLISTED_KEY)
+                                              if k.isdigit() and int(k) in fl_eq}
+        self._fl_locks: dict[int, int] = {}               # locks written in the current blocked range, today (I2)
+        self._fl_reopen: dict[int, int] = {}              # Wi-Fi opened again today for a lock (relock)
         # Family Link phones (0.23.2): Wi-Fi and Family Link in sequence. Allowed: Wi-Fi first, the bonus
         # _fl_open_s later (the phone must be online to get it). Blocked: the lock first, Wi-Fi cut
         # _fl_block_s after its confirmation (or after the start of the range if it is not confirmed).
         self._fl_ph: dict[int, dict[str, Any]] = {}       # equipment id -> current phase
-        self._fl_ph_n = 0
+        for k, v in self._fl_load(FL_PHASE_KEY).items():
+            if isinstance(v, dict):
+                v = {"relock": None, **v}                 # phases stored before the relock field
+            if (k.isdigit() and int(k) in fl_eq and isinstance(v, dict) and set(v) == set(FL_PHASE_TYPES)
+                    and all(isinstance(v[f], t) and (bool in t or not isinstance(v[f], bool))
+                            for f, t in FL_PHASE_TYPES.items())):
+                self._fl_ph[int(k)] = v
+            else:
+                log.warning("familylink: stored phase %r ignored", k)
+        self._fl_ph_n = max((p["n"] for p in self._fl_ph.values()), default=0)
         self._fl_open_s = getattr(cfg, "fl_wifi_open_delay_s", 60)
         self._fl_block_s = getattr(cfg, "fl_wifi_block_delay_s", 120)
+        # 0.23.6: Family Link first. A phone's Wi-Fi stays open (Google must reach it to change its time,
+        # case of 2026-12-02); the box cuts it by its planning only while Family Link is not reliable.
+        self._fl_mode = getattr(cfg, "fl_wifi", "familylink")
+        self._fl_backstop: dict[int, bool] = {}           # equipment id -> box backstop on (journaled on change)
+        self._fl_pending: dict[int, float] = {}           # equipment id -> lock wanted and not confirmed since
+        self._fl_capped: dict[int, bool] = {}             # equipment id -> lock missing, rewrites of the day used up
         self._fl_verify_s = FL_VERIFY_S
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -237,26 +269,70 @@ class Runtime:
             done = ph is None and (ps.startswith("bonus@") if d.allowed else ps == "blocked")
             self._fl_ph_n += 1
             ph = {"n": self._fl_ph_n, "allowed": d.allowed, "since": now, "confirmed": None, "done": done,
-                  "logged": False}
+                  "logged": False, "relock": None}
             self._fl_ph[eq["id"]] = ph
+            self._fl_save(FL_PHASE_KEY, self._fl_ph)
         return ph
 
     def _fl_cut_at(self, ph: dict[str, Any]) -> float:
         if ph["done"]:
             return ph["since"]
-        return (ph["confirmed"] or ph["since"]) + self._fl_block_s
+        return (ph["confirmed"] or self._fl_lock_at(ph)) + self._fl_block_s
+
+    def _fl_lock_at(self, ph: dict[str, Any]) -> float:
+        """When the lock of a blocked phase is written: at once, or _fl_open_s after the Wi-Fi was
+        opened again to lock once more a phone whose Wi-Fi was cut (relock, 0.23.6)."""
+        return ph["since"] + (self._fl_open_s if ph["relock"] else 0)
+
+    def _fl_relock(self, eq: dict[str, Any], now: float, why: str) -> bool:
+        """A lock to write again while the phone's Wi-Fi is cut: a Wi-Fi-only phone would never get
+        it (case of 2026-12-02: lock gone at Google, written again, phone offline, so unlocked). The
+        Wi-Fi is opened again, the lock written _fl_open_s later, the Wi-Fi cut _fl_block_s after
+        its confirmation. True: such a phase started (nothing written now)."""
+        if self._fl_open(eq["id"]):
+            return False                          # FL_WIFI=familylink: the Wi-Fi is open, write at once
+        with self._lock:
+            ph = self._fl_ph.get(eq["id"])
+            if ph is not None and not ph["done"] and now < self._fl_cut_at(ph):
+                return False                      # Wi-Fi still open (sequence running): write at once
+            if self._fl_reopen.get(eq["id"], 0) >= FL_REOPEN_MAX:
+                return False                      # capped for today: written with the Wi-Fi cut, as before 0.23.6
+            self._fl_reopen[eq["id"]] = self._fl_reopen.get(eq["id"], 0) + 1
+            self._fl_ph_n += 1
+            self._fl_ph[eq["id"]] = {"n": self._fl_ph_n, "allowed": False, "since": now, "confirmed": None,
+                                     "done": False, "logged": False, "relock": why}
+            self._fl_save(FL_PHASE_KEY, self._fl_ph)
+        self.store.record_event(self._src(eq), "info", f"{eq['name']} : Wi-Fi rouvert pour reposer le "
+                                f"verrouillage Family Link ({why}), verrouillage dans {self._fl_open_s} s")
+        poke = getattr(self.enforcer, "poke", None)
+        if poke:
+            poke()
+        self._wake.set()
+        return True
 
     def _fl_wifi(self, eq: dict[str, Any], d: Decision) -> tuple[bool, str]:
         """Wi-Fi of a Family Link phone: open at once when allowed; when blocked, kept open until
         the lock had time to reach the phone, then cut (also when the lock failed: the network
         planning stays guaranteed)."""
         now = time.time()
+        why = self._fl_unreliable(eq, d, now)
+        if self._fl_mode == "familylink":
+            with self._lock:
+                was = self._fl_backstop.get(eq["id"])
+                self._fl_backstop[eq["id"]] = why is not None
+            if was is not None and was != (why is not None):
+                self.store.record_event(self._src(eq), "warn" if why else "info", (
+                    f"{eq['name']} : secours box : le Wi-Fi suit le planning ({why})" if why else
+                    f"{eq['name']} : Family Link de nouveau fiable : Wi-Fi jamais coupé"))
+            if why is None:
+                return True, f"{eq['name']} : Wi-Fi jamais coupé, Family Link pilote le téléphone"
         with self._lock:
             ph = self._fl_phase(eq, d, now)
             cut = self._fl_cut_at(ph)
             note = None
             if not d.allowed and now >= cut and not ph["done"] and not ph["logged"]:
                 ph["logged"] = True
+                self._fl_save(FL_PHASE_KEY, self._fl_ph)
                 note = ("Wi-Fi coupé après le verrouillage Family Link" if ph["confirmed"] else
                         "Wi-Fi coupé sans confirmation du verrouillage Family Link (délai écoulé)")
         if note:
@@ -265,6 +341,31 @@ class Runtime:
         if not d.allowed and now < cut:
             return True, f"{eq['name']} : Wi-Fi ouvert jusqu'à {self._hhmm(cut)}, le temps que le téléphone reçoive le verrouillage Family Link"
         return d.allowed, f"{eq['name']} : {d.reason}"
+
+    def _fl_unreliable(self, eq: dict[str, Any], d: Decision, now: float) -> str | None:
+        """Why Family Link cannot be trusted to hold the phone (None: it can): not configured, reading
+        unhealthy (session expired, refused, stale), no device chosen, or a lock wanted and not
+        confirmed for FL_BACKSTOP_S (refused or unconfirmed writes)."""
+        pv = self.familylink_view(eq)
+        if not pv.get("configured") or not eq.get("fl_child_id") or not eq.get("fl_device_id"):
+            return "Family Link non configuré"
+        if not pv.get("healthy"):
+            if getattr(self.familylink, "state", None) == "never":
+                return None                       # first reading after a start: not a failure
+            return f"Family Link indisponible : {pv.get('error') or 'lecture en échec'}"
+        if not d.allowed and self._fl_capped.get(eq["id"]):
+            return "verrouillage Family Link absent, réécritures du jour épuisées"
+        if d.allowed or eq.get("platform_state") == "blocked" or getattr(self.enforcer, "mode", "off") != "on":
+            self._fl_pending.pop(eq["id"], None)
+            return None
+        since = self._fl_pending.setdefault(eq["id"], now)
+        if now - since >= FL_BACKSTOP_S:
+            return f"verrouillage Family Link non confirmé depuis {int((now - since) // 60)} min"
+        return None
+
+    def _fl_open(self, eid: int) -> bool:
+        """FL_WIFI=familylink and no backstop: the phone's Wi-Fi is open, Family Link changes go at once."""
+        return self._fl_mode == "familylink" and not self._fl_backstop.get(eid, False)
 
     def equipment_rule(self, mac: str) -> tuple[bool, str] | None:
         """(allowed, reason) for a network device of an equipment, or None (not an equipment:
@@ -288,7 +389,7 @@ class Runtime:
         if eq is None or eq["platform"] == "ps4" or (eq["platform"] == "nintendo" and self._waiting_sync()):
             return None
         d = self._decide(eq)
-        if eq["platform"] == "familylink" and not d.allowed:
+        if eq["platform"] == "familylink" and not d.allowed and not self._fl_open(eq["id"]):
             with self._lock:
                 cut = self._fl_cut_at(self._fl_phase(eq, d, time.time()))
             if time.time() < cut:
@@ -350,11 +451,14 @@ class Runtime:
     def _status(self, eq: dict[str, Any], now: float) -> dict[str, Any]:
         d = self._decide(eq, now)
         p = self._profile(eq)
+        backstop = (self._fl_unreliable(eq, d, now) if eq["platform"] == "familylink" and self._fl_mode == "familylink"
+                    else None)
         out = {k: eq[k] for k in ("id", "name", "platform", "macs", "platform_state", "platform_ts")}
         out.update(platform_label=PLATFORM_LABEL.get(eq["platform"], eq["platform"]),
                    profile_id=p.id, profile_name=p.name, timer_until=d.until if d.by == "timer" else None,
                    allowed=d.allowed, by=d.by, until=d.until, reason=d.reason,
-                   wifi_always_open=eq["platform"] == "ps4")
+                   wifi_always_open=eq["platform"] == "ps4" or (eq["platform"] == "familylink"
+                                                                and self._fl_mode == "familylink" and backstop is None))
         if eq["platform"] in DRIVEN:
             pv = self.platform_view(eq["platform"])
             fail = self._fail.get(eq["id"])
@@ -375,7 +479,11 @@ class Runtime:
                 ph = self._fl_phase(eq, d, now)
                 cut = self._fl_cut_at(ph)
                 bonus_at = ph["since"] + self._fl_open_s
-                pv["sequence"] = (
+                lock_at = self._fl_lock_at(ph)
+                pv["backstop"] = backstop
+                pv["sequence"] = None if self._fl_mode == "familylink" and pv["backstop"] is None else (
+                    {"kind": "relock", "at": lock_at} if not d.allowed and ph["relock"] and not ph["done"]
+                    and not ph["confirmed"] and now < lock_at else
                     {"kind": "cut", "at": cut} if not d.allowed and now < cut else
                     {"kind": "bonus", "at": bonus_at} if d.allowed and not ph["done"] and now < bonus_at
                     and not (eq["platform_state"] or "").startswith("bonus@") else None)
@@ -456,6 +564,11 @@ class Runtime:
             self.store.set_equipment(new_id, platform_state=None)
             self._gen[new_id] = self._gen.get(new_id, 0) + 1
             self._fail.pop(new_id, None)
+            if not eid or platform != "familylink":      # ids are reused: no phase of a former equipment
+                if self._fl_ph.pop(new_id, None):
+                    self._fl_save(FL_PHASE_KEY, self._fl_ph)
+                if self._fl_unlisted.pop(new_id, None):
+                    self._fl_save(FL_UNLISTED_KEY, self._fl_unlisted)
         self.store.record_event("agent", "info",
                                 f"réglages : équipement « {name} » enregistré ({len(macs)} fiche(s) réseau, "
                                 f"plateforme {PLATFORM_LABEL[platform]}, planning « {self.store.profile(pid).name} »)")
@@ -472,14 +585,26 @@ class Runtime:
                 self._write(eq, Decision(False, "planning", None, "équipement supprimé"))
         self.store.delete_equipment(eq["id"])
         self._fail.pop(eq["id"], None)
+        self._fl_backstop.pop(eq["id"], None)
+        self._fl_pending.pop(eq["id"], None)
+        self._fl_capped.pop(eq["id"], None)
+        with self._lock:
+            if self._fl_ph.pop(eq["id"], None):
+                self._fl_save(FL_PHASE_KEY, self._fl_ph)
+            if self._fl_unlisted.pop(eq["id"], None):
+                self._fl_save(FL_UNLISTED_KEY, self._fl_unlisted)
         self.store.record_event("agent", "info", f"réglages : équipement « {eq['name']} » supprimé")
         self._poke()
 
     def set_equipment_profile(self, eid: Any, profile_id: Any) -> dict[str, Any]:
         eq = self._need_equipment(eid)
         pid = self._check_profile(profile_id)
+        now = time.time()
+        d = self._decide({**eq, "profile_id": pid}, now)          # before the lock: may clear a finished timer
         with self._lock:                         # every gesture that bumps the generation forgets the state
-            self.store.set_equipment(eq["id"], profile_id=pid, platform_state=None)
+            # familylink: the state already written holds under the new planning, so nothing is written
+            keep = eq["platform"] == "familylink" and self._fl_want(d, self.store.equipment(eq["id"]), now)[1]
+            self.store.set_equipment(eq["id"], profile_id=pid, **({} if keep else {"platform_state": None}))
             self._gen[eq["id"]] = self._gen.get(eq["id"], 0) + 1
             self._fail.pop(eq["id"], None)
         self.store.record_event(self._src(eq), "info",
@@ -674,13 +799,19 @@ class Runtime:
     # phone despite bedtime, daily limit or school time. Blocked = every running bonus and every
     # unlock cancelled (any author), then a lock (1). Confirmed by our own record in the day's
     # overrides (GET timeLimit), never by the derived « locked » (incident of 2026-11-28).
-    def _fl_own(self) -> dict[str, list]:
-        raw = self.store.settings().get(FL_OWN_KEY)
+    def _fl_load(self, key: str) -> dict:
+        raw = self.store.settings().get(key)
         try:
             data = json.loads(raw) if raw else {}
         except ValueError:
             data = {}
         return data if isinstance(data, dict) else {}
+
+    def _fl_save(self, key: str, data: dict) -> None:
+        self.store.set_settings({key: json.dumps(data) if data else None})
+
+    def _fl_own(self) -> dict[str, list]:
+        return self._fl_load(FL_OWN_KEY)
 
     def _fl_own_items(self, dev: str) -> list[list]:
         """Overrides pc-home created on a device: [[id, code, created ts, end ts or None]]."""
@@ -727,7 +858,9 @@ class Runtime:
             return "blocked", ps == "blocked", "blocked"
         if d.until and d.until <= now + FL_BONUS_MAX_S - FL_MARGIN_S:
             want = f"bonus@{int(d.until)}"
-            return want, ps == want, want
+            # a bonus already in place (24 h cap) that runs to the end of the range is kept
+            held = ps.startswith("bonus@") and ps[6:].isdigit() and int(ps[6:]) + FL_MARGIN_S >= d.until
+            return want, held, want
         if ps.startswith("bonus@") and ps[6:].isdigit():
             end = int(ps[6:])
             if end - now > FL_RENEW_S and (d.until is None or end <= d.until):
@@ -782,7 +915,8 @@ class Runtime:
         d, eq, gen = got
         with self._lock:
             ph = self._fl_phase(eq, d, now)
-            wait_wifi = d.allowed and not ph["done"] and now < ph["since"] + self._fl_open_s
+            wait_wifi = d.allowed and not ph["done"] and now < ph["since"] + self._fl_open_s \
+                and not self._fl_open(eid)
         pv = self.familylink_view(eq)
         if not pv.get("configured") or not pv.get("healthy") or not eq.get("fl_child_id") or not eq.get("fl_device_id"):
             return
@@ -795,10 +929,24 @@ class Runtime:
                 self._fail.pop(eid, None)
             elif now - fail["ts"] < RETRY_STEPS_S[min(fail["count"], len(RETRY_STEPS_S)) - 1]:
                 return
+        on = getattr(self.enforcer, "mode", "off") == "on"
+        with self._lock:
+            ph = self._fl_ph.get(eid)
+            relock = ph["relock"] if on and ph and ph["relock"] and not d.allowed and not ph["done"] \
+                and not ph["confirmed"] and now < self._fl_cut_at(ph) else None
+            lock_at = self._fl_lock_at(ph) if relock else 0
+        if relock:
+            if now >= lock_at:                                    # the phone is back online: lock it
+                self._fl_check[eid] = now
+                self._write_fl(eq, d, want, key, gen, was=None if relock == FL_RETRY_WHY else relock)
+            return
         if not done:
+            # a lock tried again once the Wi-Fi is cut (refused or unconfirmed write): Wi-Fi first
+            if on and want == "blocked" and self._fl_relock(eq, now, FL_RETRY_WHY) and self._fl_open_s > 0:
+                return
             self._write_fl(eq, d, want, key, gen)
             return
-        if getattr(self.enforcer, "mode", "off") != "on":
+        if not on:
             return
         last = self._fl_check.get(eid, 0)
         tz = getattr(self.ctx, "tz", None)
@@ -807,6 +955,10 @@ class Runtime:
                    and at.hour * 3600 + at.minute * 60 + at.second >= FL_DAY_S)       # I3
         if now - last < REASSERT_S and not new_day:
             return
+        if new_day:
+            self._fl_locks.pop(eid, None)                         # the lock cap (I2) is per day
+            self._fl_reopen.pop(eid, None)                        # so is the Wi-Fi reopening cap
+            self._fl_capped.pop(eid, None)
         self._fl_check[eid] = now                                 # one check (1 GET) per 15 min, + one at midnight
         try:
             recs = self.familylink.overrides(eq["fl_child_id"], eq["fl_device_id"])
@@ -815,7 +967,11 @@ class Runtime:
             return
         why = self._fl_missing(eq["fl_device_id"], want, recs, now, self._fl_unlisted.get(eid, False))
         if why == "verrouillage pc-home absent" and self._fl_locks.get(eid, 0) >= FL_LOCK_MAX:
-            return                                                # capped: no contrary override read (I2)
+            self._fl_capped[eid] = True                           # capped (I2): the box takes over (backstop)
+            return
+        self._fl_capped.pop(eid, None)
+        if why and want == "blocked" and self._fl_relock(eq, now, why) and self._fl_open_s > 0:
+            return                                                # the lock follows when the phone is online
         if why:
             self._write_fl(eq, d, want, key, gen, was=why)
 
@@ -852,6 +1008,7 @@ class Runtime:
                     continue
                 man.cancel(child, oid)
                 self._fl_dead[oid] = time.time()                      # 200 or 404: gone for pc-home (I4)
+                self._fl_save(FL_DEAD_KEY, self._fl_dead)
                 killed[0] += 1
                 killed[1] += 0 if self._fl_mine(dev, oid, by) else 1
                 self._fl_own_set(dev, [it for it in self._fl_own_items(dev) if it[0] != oid])
@@ -862,13 +1019,14 @@ class Runtime:
         code = fl.ACTION_LOCK if want == "blocked" else fl.ACTION_BONUS               # M5
         if want != "blocked" and int(want[6:]) - t0 < 60:
             return                                # the range ends within a minute: the next state follows
-        cut = time.time() - 2 * 86400
+        cut = time.time() - FL_DEAD_KEEP_S
         self._fl_dead = {k: v for k, v in self._fl_dead.items() if v > cut}
         if want == "blocked":
             self._fl_locks[eid] = self._fl_locks.get(eid, 0) + 1
         else:
             self._fl_locks.pop(eid, None)
-        self._fl_unlisted.pop(eid, None)
+        if self._fl_unlisted.pop(eid, None):
+            self._fl_save(FL_UNLISTED_KEY, self._fl_unlisted)
         try:
             now = time.time()
             recs = self._fl_live(man.overrides(child, dev))
@@ -904,6 +1062,7 @@ class Runtime:
         ok, seen, rec = self._fl_confirm(child, dev, oid, code, t0, end)
         if ok and rec is None and code == fl.ACTION_LOCK:
             self._fl_unlisted[eid] = True
+            self._fl_save(FL_UNLISTED_KEY, self._fl_unlisted)
         shown = oid
         if ok and not oid and rec:                # id not in Google's answer: taken from the list
             oid, shown = rec["id"], f"{rec['id']} (id lu dans la liste)"
@@ -922,6 +1081,7 @@ class Runtime:
                 if ph and ph["n"] == ph_n and not ph["allowed"] and not ph["done"] and not ph["confirmed"] \
                         and now < self._fl_cut_at(ph):
                     ph["confirmed"] = now
+                    self._fl_save(FL_PHASE_KEY, self._fl_ph)
             poke = getattr(self.enforcer, "poke", None)
             if poke:
                 poke()
@@ -930,6 +1090,7 @@ class Runtime:
                 self._wake.set()
                 return
             self.store.set_equipment(eid, platform_state=want, platform_ts=time.time())
+        man.read()                            # the card shows what Google now says, not the reading of up to 5 min ago
         if was is not None:
             self.store.record_event(self._src(eq), "info", f"{eq['name']} : ré-application Family Link ({was}) : {what}")
         else:
@@ -976,15 +1137,32 @@ class Runtime:
             return True
         return not (v.get("override") in fl.UNLOCK_CODES or (v.get("bonus_until") or 0) > now)
 
+    def _fl_deadline(self, now: float) -> float | None:
+        """Next deadline of a Family Link sequence (Wi-Fi cut, bonus after the Wi-Fi), if any."""
+        with self._lock:
+            due = [t for p in self._fl_ph.values() if not p["done"]
+                   for t in ((self._fl_cut_at(p), self._fl_lock_at(p)) if not p["allowed"]
+                             else (p["since"] + self._fl_open_s,))]
+        return min((t for t in due if t > now), default=None)
+
     def run_sync(self) -> None:
-        """Thread: platform sync every SYNC_S, and at once after a change (poke)."""
+        """Thread: platform sync every SYNC_S, at once after a change (poke), and at the deadline
+        of a Family Link sequence (the box enforcer is woken for the Wi-Fi cut)."""
         while not self._stop.is_set():
             self._wake.clear()                   # before the round: a poke during it is not lost
+            early = self._fl_deadline(time.time())
             try:
                 self.sync_platforms()
             except Exception as e:
                 log.warning("platform sync failed: %s", e)
-            self._wake.wait(SYNC_S)
+            now = time.time()
+            due = self._fl_deadline(now)
+            poke = getattr(self.enforcer, "poke", None)
+            if poke and early is not None and early <= now:     # the round (a write is slow) went past it
+                poke()
+            self._wake.wait(SYNC_S if due is None else min(SYNC_S, due - now + 0.2))
+            if poke and due is not None and time.time() >= due:
+                poke()
 
     def stop_sync(self) -> None:
         self._stop.set()

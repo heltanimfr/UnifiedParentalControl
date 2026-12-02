@@ -128,6 +128,7 @@ details.offline summary::-webkit-details-marker{display:none}
 details.offline summary svg{width:14px;height:14px;transition:transform .15s}
 details.offline[open] summary svg{transform:rotate(90deg)}
 details.offline .list{margin-top:8px}
+.sect{color:var(--muted);font-weight:650;font-size:14px;padding:10px 2px 6px}
 
 /* Plannings */
 .toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
@@ -262,6 +263,10 @@ footer{color:var(--muted);font-size:12px;padding-bottom:28px}
 const LANGS=["fr","en"];
 let LANG=(()=>{try{const s=localStorage.getItem("pchome-lang");if(LANGS.includes(s))return s}catch(e){}return /^fr\b/i.test(navigator.language||"")?"fr":"en"})();
 const TR_EXACT=new Map(Object.entries({
+"Aucun autre appareil Wi-Fi connecté.":"No other Wi-Fi device connected.",
+"Aucun appareil Wi-Fi connecté.":"No Wi-Fi device connected.",
+"Family Link pilote le téléphone : son Wi-Fi reste ouvert pour qu'il reçoive son temps ; la box ne le coupe qu'en secours si Family Link tombe":"Family Link drives the phone: its Wi-Fi stays open so it gets its time; the box cuts it only as a backstop if Family Link fails",
+"Wi-Fi toujours ouvert : Family Link verrouille le téléphone":"Wi-Fi always open: Family Link locks the phone",
 "Chargement…":"Loading…","Maison":"Home","Maison · Contrôle parental":"Home · Parental control",
 "Déconnexion":"Log out","Se déconnecter":"Log out","Connexion":"Log in","Se connecter":"Log in",
 "Contrôle parental de la maison : identifiez-vous.":"Home parental control: please log in.",
@@ -346,7 +351,7 @@ const TR_EXACT=new Map(Object.entries({
 "Appareils protégés enregistrés":"Protected devices saved","Console enregistrée":"Console saved","Fiches PS4 enregistrées":"PS4 devices saved",
 "TV enregistrée":"TV saved","Téléphones enregistrés":"Phones saved","PSN connecté":"PSN connected","PSN déconnecté":"PSN disconnected","Compte PS4 choisi":"PS4 account chosen",
 "Planning enregistré":"Schedule saved","Planning supprimé":"Schedule deleted","Lecture des données Nintendo…":"Reading Nintendo data…",
-"Équipements":"Equipment","Équipement":"Equipment","Nouvel équipement":"New equipment","Plateforme":"Platform","Planning":"Schedule",
+"Équipements":"Equipment","Autres appareils":"Other devices","Équipement":"Equipment","Nouvel équipement":"New equipment","Plateforme":"Platform","Planning":"Schedule",
 "aucune":"none","Aucun équipement.":"No equipment.","Équipement enregistré":"Equipment saved","Équipement supprimé":"Equipment deleted",
 "Ex. Switch, TV du salon, téléphone":"e.g. Switch, living-room TV, phone","ajouté (équipements)":"added (equipment)",
 "jeu autorisé":"play allowed","jeu bloqué":"play blocked","Internet toujours ouvert":"Internet always open","envoi en cours…":"sending…","à configurer":"to set up",
@@ -395,11 +400,11 @@ const TR_EXACT=new Map(Object.entries({
 for(const [k,v] of [...TR_EXACT])if(/emps ajouté/.test(k))TR_EXACT.set(k.replace(/emps ajouté/g,"emps additionnel"),v);   // « Temps additionnel » (0.21)
 const TR_RULES=[
  // Family Link (0.22 lecture, 0.23 écriture)
- [/Family Link voulu : /g,"Family Link wanted: "],[/Family Link lu : /g,"Family Link read: "],[/(wanted|read): déverrouillé/g,"$1: unlocked"],[/(wanted|read): verrouillé/g,"$1: locked"],
+ [/Family Link voulu : /g,"Family Link wanted: "],[/Family Link chez Google : /g,"Family Link at Google: "],[/box : jamais coupée \(Family Link\)/g,"box: never cut (Family Link)"],[/secours box : le Wi-Fi suit le planning/g,"box backstop: the Wi-Fi follows the schedule"],[/Family Link indisponible : /g,"Family Link unavailable: "],[/verrouillage Family Link non confirmé depuis (\d+) min/g,"Family Link lock unconfirmed for $1 min"],[/verrouillage Family Link absent, réécritures du jour épuisées/g,"Family Link lock missing, rewrites of the day used up"],[/ : Wi-Fi jamais coupé, Family Link pilote le téléphone$/," : Wi-Fi never cut, Family Link drives the phone"],[/ : Family Link de nouveau fiable : Wi-Fi jamais coupé$/," : Family Link reliable again: Wi-Fi never cut"],[/(wanted|Google): déverrouillé/g,"$1: unlocked"],[/(wanted|Google): verrouillé/g,"$1: locked"],
  [/bonus posé dans l'appli Family Link \(pc-home décide\)/g,"bonus given in the Family Link app (pc-home decides)"],[/bonus renouvelé toutes les 24 h/g,"bonus renewed every 24 h"],
  [/ : écriture Family Link : action (\d+) \((verrouiller|bonus)\), appareil /,(m,a,b)=>" : Family Link write: action "+a+" ("+(b==="verrouiller"?"lock":"bonus")+"), device "],
  [/\(id lu dans la liste\)/g,"(id read in the list)"],[/sans id dans la réponse/g,"no id in the answer"],[/(\d+) annulé\(s\) dont (\d+) hors pc-home, confirmation : /g,"$1 cancelled of which $2 outside pc-home, confirmation: "],
- [/override lu/g,"override read"],[/Wi-Fi coupé dans (\d+) min, après verrouillage Family Link/g,"Wi-Fi cut in $1 min, after the Family Link lock"],[/bonus Family Link dans (\d+) min, après ouverture du Wi-Fi/g,"Family Link bonus in $1 min, after the Wi-Fi opens"],
+ [/override lu/g,"override read"],[/Wi-Fi coupé dans (\d+) min, après verrouillage Family Link/g,"Wi-Fi cut in $1 min, after the Family Link lock"],[/Wi-Fi rouvert : verrouillage Family Link reposé dans (\d+) min \(le téléphone doit être en ligne pour le recevoir\)/g,"Wi-Fi opened again: Family Link lock written again in $1 min (the phone must be online to get it)"],[/ : Wi-Fi rouvert pour reposer le verrouillage Family Link \(([^)]*)\), verrouillage dans (\d+) s$/,(m,a,b)=>" : Wi-Fi opened again to write the Family Link lock again ("+({"verrouillage pc-home absent":"pc-home lock missing","bonus actif":"bonus running","déverrouillage actif":"unlock running","nouvel essai":"retry"}[a]||a)+"), lock in "+b+" s"],[/bonus Family Link dans (\d+) min, après ouverture du Wi-Fi/g,"Family Link bonus in $1 min, after the Wi-Fi opens"],
  [/ : Wi-Fi ouvert jusqu'à (\d\d:\d\d), le temps que le téléphone reçoive le verrouillage Family Link/," : Wi-Fi open until $1, so the phone gets the Family Link lock"],[/ : Wi-Fi coupé après le verrouillage Family Link$/," : Wi-Fi cut after the Family Link lock"],[/ : Wi-Fi coupé sans confirmation du verrouillage Family Link \(délai écoulé\)$/," : Wi-Fi cut without confirmation of the Family Link lock (delay over)"],[/verrouillé \(verrou non listé par Google\)/g,"locked (lock not listed by Google)"],[/verrou non listé par Google, aucun contraire lu/g,"lock not listed by Google, nothing contrary read"],[/arrêt du service/g,"service stopping"],[/ré-application Family Link \(déverrouillage actif\) : verrouillé/,"Family Link re-applied (unlock running): locked"],[/override absent de la liste/g,"override missing from the list"],[/bonus lu avec une autre fin/g,"bonus read with another end"],[/relecture impossible : /g,"cannot read back: "],[/confirmation: échec$/,"confirmation: failed"],
  [/ : ré-application Family Link \((bonus actif|verrouillage pc-home absent|bonus pc-home absent|verrouillage posé après le bonus)\) : (verrouillé|bonus jusqu'à)/,(m,a,b)=>" : Family Link re-applied ("+{"bonus actif":"bonus running","verrouillage pc-home absent":"pc-home lock missing","bonus pc-home absent":"pc-home bonus missing","verrouillage posé après le bonus":"lock set after the bonus"}[a]+"): "+(b==="verrouillé"?"locked":"bonus until")],
  [/non confirmée par la relecture \(/g,"not confirmed by the reading ("],[/écriture Family Link en simulation/g,"Family Link writes in simulation"],[/écriture Family Link arrêtée/g,"Family Link writes stopped"],
@@ -684,7 +689,7 @@ function stateBadge(x){
   /* 0.23.5 : équipement bloqué dont l'accès reste ouvert (PS4 toujours, téléphone le temps du verrouillage) : la pastille montre le seul blocage */
   const q=eqOf(x);
   if(q&&q.platform!=="none"&&!q.allowed&&x.desired==="free"){
-    const ph=q.platform==="familylink",why=q.wifi_always_open?"Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage":"Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage";
+    const ph=q.platform==="familylink",why=q.wifi_always_open?(ph?"Wi-Fi toujours ouvert : Family Link verrouille le téléphone":"Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage"):"Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage";
     return `<span class="state blocked" title="${esc(why)}">${ph?"Téléphone verrouillé":"Jeu bloqué"}</span>`;
   }
   const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
@@ -694,7 +699,9 @@ function stateBadge(x){
 }
 function boxState(x){
   const q=eqOf(x);
-  if(q&&q.wifi_always_open)return `<span class="boxstate" title="La box ne coupe jamais la console : elle doit rester en ligne pour recevoir le blocage">box : jamais coupée</span>`;
+  if(q&&q.wifi_always_open)return q.platform==="familylink"
+    ?`<span class="boxstate" title="Family Link pilote le téléphone : son Wi-Fi reste ouvert pour qu'il reçoive son temps ; la box ne le coupe qu'en secours si Family Link tombe">box : jamais coupée (Family Link)</span>`
+    :`<span class="boxstate" title="La box ne coupe jamais la console : elle doit rester en ligne pour recevoir le blocage">box : jamais coupée</span>`;
   const cut=!!x.parental_enable, want=x.desired==="blocked";
   if(cut===want)return `<span class="boxstate">box : ${cut?"coupé":"autorisé"}</span>`;
   return `<span class="boxstate mismatch" title="La box n'est pas encore dans l'état voulu">box : ${cut?"coupé":"autorisé"} · à appliquer</span>`;
@@ -716,10 +723,12 @@ function flInfo(e){
   if(want)f.push(`Family Link voulu : ${want}`);
   if(v.error)return {txt:[...f,`Family Link : ${v.error}`],err:v.error};
   if(v.locked==null)return {txt:[...f,`Family Link : ${v.reason||"lecture Family Link…"}`],err:null};
-  f.push(`Family Link lu : ${v.bonus_until?`bonus jusqu'à ${tvTime(v.bonus_until)}`:v.locked?"verrouillé":"déverrouillé"}${v.reason&&!v.bonus_until?` (${v.reason})`:""}`);
+  f.push(`Family Link chez Google : ${v.bonus_until?`bonus jusqu'à ${tvTime(v.bonus_until)}`:v.locked?"verrouillé":"déverrouillé"}${v.reason&&!v.bonus_until?` (${v.reason})`:""}`);
   if(v.bonus_external)f.push("bonus posé dans l'appli Family Link (pc-home décide)");
   if(v.lock_unlisted)f.push("verrou non listé par Google, aucun contraire lu");
   const sq=v.sequence,inMin=t=>Math.max(1,Math.ceil((t-Date.now()/1000)/60));   // 0.23.2 : Wi-Fi et Family Link en séquence
+  if(v.backstop)f.push(`secours box : le Wi-Fi suit le planning (${v.backstop})`);
+  if(sq&&sq.kind==="relock")f.push(`Wi-Fi rouvert : verrouillage Family Link reposé dans ${inMin(sq.at)} min (le téléphone doit être en ligne pour le recevoir)`);
   if(sq&&sq.kind==="cut")f.push(`Wi-Fi coupé dans ${inMin(sq.at)} min, après verrouillage Family Link`);
   if(sq&&sq.kind==="bonus")f.push(`bonus Family Link dans ${inMin(sq.at)} min, après ouverture du Wi-Fi`);
   if(v.write_mode&&v.write_mode!=="on")f.push(v.write_mode==="dry"?"écriture Family Link en simulation":"écriture Family Link arrêtée");
@@ -794,13 +803,21 @@ async function viewWifi(){
   const use=Object.fromEntries(d.devices.map(x=>[x.mac,x]));
   const rows=all.devices.map(x=>({...x,...(use[x.mac]||{}),total:use[x.mac]?.total||0,tx:use[x.mac]?.tx||0,rx:use[x.mac]?.rx||0,active:x.active}));
   const rate=sortBy==="rate";
-  const on=sorted(rows.filter(x=>x.active),rate),off=sorted(rows.filter(x=>!x.active),rate);
+  /* 0.23.6 : un équipement (téléphone, console) reste toujours visible et pilotable, connecté ou non :
+     une carte par équipement (sa fiche connectée, sinon la plus récente), ses autres fiches n'apparaissent pas */
+  const eqIds=new Set(EQ.map(e=>e.id)),best={};
+  for(const x of rows)if(eqIds.has(x.equipment)){const b=best[x.equipment];
+    if(!b||(x.active&&!b.active)||(!!x.active===!!b.active&&(x.last_seen||0)>(b.last_seen||0)))best[x.equipment]=x}
+  const eqCards=EQ.map(e=>best[e.id]).filter(Boolean);
+  const on=sorted(rows.filter(x=>x.active&&!eqIds.has(x.equipment)),rate),off=sorted(rows.filter(x=>!x.active&&!eqIds.has(x.equipment)),rate);
+  const onAll=rows.filter(x=>x.active);
   const max=Math.max(1e-9,...rows.map(x=>x.total));
   const total=d.devices.reduce((s,x)=>s+x.total,0);
-  const cut=on.filter(x=>x.desired==="blocked").length;
+  const cut=onAll.filter(x=>x.desired==="blocked").length;
   $("sub").textContent=`Wi-Fi · mis à jour à ${new Date(d.generated_at*1000).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}`;
-  main.innerHTML=notice()+stats([[on.length,"connectés"],[cut,"coupés par planning","cut"],[win==="now"?mbps(total):bytes(total),win==="now"?"débit total":"sur "+W.find(w=>w[0]===win)[1]]])
-    +`<div class="list">${on.length?on.map(x=>deviceCard(x,{usage:true,max})).join(""):`<div class="card empty">Aucun appareil Wi-Fi connecté.</div>`}</div>`
+  main.innerHTML=notice()+stats([[onAll.length,"connectés"],[cut,"coupés par planning","cut"],[win==="now"?mbps(total):bytes(total),win==="now"?"débit total":"sur "+W.find(w=>w[0]===win)[1]]])
+    +(eqCards.length?`<div class="sect">Équipements</div><div class="list">${eqCards.map(x=>deviceCard(x,{usage:true,max})).join("")}</div><div class="sect">Autres appareils</div>`:"")
+    +`<div class="list">${on.length?on.map(x=>deviceCard(x,{usage:true,max})).join(""):`<div class="card empty">${eqCards.length?"Aucun autre appareil Wi-Fi connecté.":"Aucun appareil Wi-Fi connecté."}</div>`}</div>`
     +(off.length?`<details class="offline"><summary>${ICON.chev}Déconnectés (${off.length})</summary><div class="list">${off.map(x=>deviceCard(x,{usage:true,max})).join("")}</div></details>`:"");
 }
 async function viewEth(){
