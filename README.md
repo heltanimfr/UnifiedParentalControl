@@ -4,7 +4,7 @@ Home parental control on top of a **Bouygues Telecom Bbox** router. A small Pyth
 
 Internal names keep the project's first name, `pc-home` (Python package `pchome_agent`, image `pchome-agent`).
 
-Status: personal project, in daily use at home. Version 0.23.6.
+Status: personal project, in daily use at home. Version 0.23.7.
 
 ![Wi-Fi view](docs/screenshots/01-wifi.png)
 
@@ -22,6 +22,7 @@ See the **[user guide](docs/USER_GUIDE.md)** for a tour of every screen. A demo 
 - The page reloads itself when the agent version changes (0.23.3, `X-Pchome-Version` header), except while a settings form is open, so a tab left open across an upgrade does not keep the old page code.
 - An equipment blocked while its Internet access stays open (PS4 always, a phone while it receives the lock) shows « Play blocked » / « Phone locked » instead of « Internet allowed »; the PS4 card reads « box: never cut » (0.23.5).
 - **Family Link first** (0.23.6, `FL_WIFI=familylink`, default): a phone's Wi-Fi is never cut, so Google always reaches it; the box cuts it by its schedule only as a backstop while Family Link is not reliable (not configured, session expired, refused or failed reading, lock unconfirmed for 15 min). The Wi-Fi view lists every equipment with a Wi-Fi network device first, always with its controls, connected or not.
+- A Family Link phone whose Wi-Fi is never cut shows « Temps d'écran autorisé » (screen time allowed) instead of « Internet autorisé » (0.23.7).
 - Family Link, 0.23.6: changing an equipment's schedule while its Family Link state already holds (same end of bonus, or still blocked) writes nothing to Google; the card shows the new state right after a write (the reading is repeated at once); cancelled override ids, the « lock not listed » mode and the Wi-Fi / Family Link sequence phases are kept in the database, so a restart neither writes again nor waits again; a lock written again while the phone's Wi-Fi is cut reopens the Wi-Fi first (lock 60 s later, Wi-Fi cut 120 s after its confirmation), so a phone without mobile data gets it, and the cap of 3 rewrites of a missing lock is per day; the card says « Family Link chez Google » (the state Google holds) instead of « lu »; the Wi-Fi cut and the bonus after the Wi-Fi start at their deadline instead of at the next 30 s round; `api/openapi.yaml` brought up to date.
 - Platform writes only on state changes, "blocked" re-asserted when the platform reads otherwise; when a platform is down or its state unknown, nothing is written to it, the Wi-Fi still follows the profile and the error shows on the card.
 - **French / English** page: flag at the top right, language detected from the browser and remembered.
@@ -59,9 +60,9 @@ Before switching to `on`, set the box's parental schedule **once** to "everythin
 
 ```sh
 cd agent
-docker build -t pchome-agent:0.23.6 .
+docker build -t pchome-agent:0.23.7 .
 # if you build on another machine:
-docker save pchome-agent:0.23.6 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
+docker save pchome-agent:0.23.7 | gzip -1 | ssh <user>@<server> 'gunzip | docker load'
 ```
 
 On the server:

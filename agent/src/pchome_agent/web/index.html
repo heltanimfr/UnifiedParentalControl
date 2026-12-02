@@ -483,7 +483,7 @@ const TR_RULES=[
  [/(.+) : à configurer$/,"$1: to set up"],[/Connexion (.+) à configurer dans Réglages → (.+)/,"$1 connection to set up in Settings → $2"],
  [/^Nintendo : connexion…$/,"Nintendo: connecting…"],[/^Nintendo : injoignable$/,"Nintendo: unreachable"],
  // états
- [/^Internet autorisé/,"Internet allowed"],[/^Internet coupé/,"Internet cut"],[/\(temps (?:ajouté|additionnel)\)/,"(extra time)"],
+ [/^Internet autorisé/,"Internet allowed"],[/^Temps d'écran autorisé/,"Screen time allowed"],[/^Internet coupé/,"Internet cut"],[/\(temps (?:ajouté|additionnel)\)/,"(extra time)"],
  [/box : autorisé/g,"box: allowed"],[/box : coupé/g,"box: cut"],[/box : /g,"box: "],[/· à appliquer/g,"· to apply"],[/\(par défaut\)/g,"(default)"],
  [/^Port (\S+)/,"Port $1"],[/^Ethernet · /,"Ethernet · "],
  [/^La box ne mesure pas la consommation Ethernet par appareil/,"The box does not measure Ethernet usage per device"],[/: les (\d+) appareils passent par le port (\d+), derrière un switch\./,": the $1 devices go through port $2, behind a switch."],
@@ -691,6 +691,11 @@ function stateBadge(x){
   if(q&&q.platform!=="none"&&!q.allowed&&x.desired==="free"){
     const ph=q.platform==="familylink",why=q.wifi_always_open?(ph?"Wi-Fi toujours ouvert : Family Link verrouille le téléphone":"Internet toujours ouvert : la console doit rester en ligne pour recevoir le blocage"):"Internet gardé ouvert quelques minutes, le temps que le téléphone reçoive le verrouillage";
     return `<span class="state blocked" title="${esc(why)}">${ph?"Téléphone verrouillé":"Jeu bloqué"}</span>`;
+  }
+  /* 0.23.7 : téléphone Family Link hors secours box : son Wi-Fi n'est jamais coupé, la pastille parle du temps d'écran */
+  if(q&&q.platform==="familylink"&&q.wifi_always_open&&q.allowed){
+    const u=q.until?` jusqu'à ${dayOf(q.until)}${hhmm(q.until)}`:"";
+    return `<span class="state free" title="${esc(q.reason||"")}">Temps d'écran autorisé${q.by==="timer"?" (temps additionnel)":""}${u}</span>`;
   }
   const until=x.desired_until?` jusqu'à ${dayOf(x.desired_until)}${hhmm(x.desired_until)}`:"";
   const eq=x.desired_by==="equipment", added=eq&&/temps additionnel/.test(x.desired_reason||"");
